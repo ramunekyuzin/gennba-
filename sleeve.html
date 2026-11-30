@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>スリーブ数量集計</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  :root {
+    --bg: #f3f5f8; --card: #fff; --text: #222; --sub: #777; --line: #ccd;
+    --row: #f6f7f9; --accent: #1565c0; --drop: #eef4fc;
+    --err: #c62828; --ok: #2e7d32; --shadow: 0 1px 4px rgba(0,0,0,.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121417; --card: #1e2227; --text: #eaeaea; --sub: #aaa; --line: #3a3f46;
+      --row: #2a2f36; --accent: #4a8be0; --drop: #1a2533;
+      --err: #ef7a6e; --ok: #5fc97c; --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px;
+    font-family: -apple-system, "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif;
+    font-size: 16px; background: var(--bg); color: var(--text);
+  }
+  .wrap { max-width: 700px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 4px 0 16px; }
+  .card {
+    background: var(--card); border-radius: 12px; padding: 16px;
+    box-shadow: var(--shadow); margin-bottom: 16px;
+  }
+  .drop {
+    border: 2px dashed var(--line); border-radius: 12px; padding: 32px 16px;
+    text-align: center; cursor: pointer; background: var(--drop);
+  }
+  .drop.over { border-color: var(--accent); }
+  .drop .big { font-size: 18px; font-weight: bold; }
+  .hint { font-size: 14px; color: var(--sub); margin-top: 6px; }
+  .msg { font-size: 16px; margin-top: 12px; min-height: 22px; word-break: break-all; }
+  .msg.err { color: var(--err); }
+  .msg.ok { color: var(--ok); }
+  table { width: 100%; border-collapse: collapse; font-size: 18px; }
+  th, td { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  th { text-align: left; color: var(--sub); font-size: 16px; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.total td { font-weight: bold; border-bottom: none; }
+  button.act {
+    width: 100%; font-size: 18px; font-weight: bold; margin-top: 16px;
+    padding: 16px; border: none; border-radius: 10px; cursor: pointer;
+    background: #1565c0; color: #fff; font-family: inherit;
+  }
+  button.act:disabled { opacity: .4; cursor: default; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>スリーブ数量集計</h1>
+
+  <div class="card">
+    <div class="drop" id="drop">
+      <div class="big">PDFをここにドロップ</div>
+      <div class="hint">またはタップしてファイルを選ぶ</div>
+    </div>
+    <input type="file" id="file" accept="application/pdf,.pdf" class="hidden">
+    <div class="hint">PDFはこの端末のブラウザの中だけで読み取ります。外部には送りません。</div>
+    <div class="msg" id="msg"></div>
+  </div>
+
+  <div class="card hidden" id="resultCard">
+    <table>
+      <thead><tr><th>径</th><th style="text-align:right">箇所数</th></tr></thead>
+      <tbody id="sumBody"></tbody>
+    </table>
+    <button class="act" id="dl">Excelでダウンロード</button>
+  </div>
+</div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+const RE = /(\d{2,4})\s*[φΦøØ]\s*FL\s*([+-]\s*\d+)/g;
+
+const drop = document.getElementById('drop');
+const fileInput = document.getElementById('file');
+const msg = document.getElementById('msg');
+const resultCard = document.getElementById('resultCard');
+const sumBody = document.getElementById('sumBody');
+const dlBtn = document.getElementById('dl');
+
+let hits = [];      // {page, dia, fl, x, y, text}
+let fileBase = 'スリーブ集計';
+
+function setMsg(text, cls) {
+  msg.textContent = text;
+  msg.className = 'msg' + (cls ? ' ' + cls : '');
+}
+
+drop.addEventListener('click', () => fileInput.click());
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', e => {
+  e.preventDefault();
+  drop.classList.remove('over');
+  const f = e.dataTransfer.files[0];
+  if (f) handleFile(f);
+});
+fileInput.addEventListener('change', () => {
+  const f = fileInput.files[0];
+  if (f) handleFile(f);
+  fileInput.value = '';
+});
+
+async function handleFile(file) {
+  if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
+    setMsg('PDFファイルを選んでください。', 'err');
+    return;
+  }
+  fileBase = file.name.replace(/\.pdf$/i, '');
+  resultCard.classList.add('hidden');
+  try {
+    const data = new Uint8Array(await file.arrayBuffer());
+    hits = await readPdf(data, (p, n) => setMsg(`読み込み中… ${p} / ${n} ページ目`));
+    showResult();
+  } catch (err) {
+    console.error(err);
+    setMsg('PDFを読み込めませんでした: ' + (err && err.message ? err.message : err), 'err');
+  }
+}
+
+// PDFを読んで注記を探す
+async function readPdf(data, onProgress) {
+  const pdf = await pdfjsLib.getDocument({ data }).promise;
+  const out = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    onProgress(p, pdf.numPages);
+    const page = await pdf.getPage(p);
+    const vp = page.getViewport({ scale: 1 });
+    const tc = await page.getTextContent();
+
+    // 図面の文字は90°・180°などに回して書かれていることがあるので、
+    // 文字の向きごとに分け、その文字から見た「上から下・左から右」で並べる
+    const groups = new Map();
+    for (const it of tc.items) {
+      if (!it.str || !it.str.trim()) continue; // 空白だけの部品は離れた文字をつないでしまうので使わない
+      const t = it.transform;
+      const deg = Math.round(Math.atan2(t[1], t[0]) * 180 / Math.PI);
+      const rad = deg * Math.PI / 180;
+      const cos = Math.cos(rad), sin = Math.sin(rad);
+      const [vx, vy] = vp.convertToViewportPoint(t[4], t[5]); // 画面座標(左上が原点)
+      const item = {
+        str: it.str,
+        u: t[4] * cos + t[5] * sin,       // 文字の進む向きの位置
+        v: -t[4] * sin + t[5] * cos,      // 行の位置(大きいほど上)
+        h: Math.hypot(t[2], t[3]) || 1,   // 文字の高さ
+        w: Math.abs(it.width) || 0,       // 文字列の長さ
+        x: vx, y: vy
+      };
+      if (!groups.has(deg)) groups.set(deg, []);
+      groups.get(deg).push(item);
+    }
+
+    for (const items of groups.values()) {
+      // 近くにある文字どうしを1つの注記のかたまりにまとめる
+      // (同じ行で隣り合う/すぐ上下の行で横位置が重なる)
+      items.sort((a, b) => b.v - a.v);
+      const parent = items.map((_, i) => i);
+      const find = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+      for (let i = 0; i < items.length; i++) {
+        const a = items[i];
+        for (let j = i + 1; j < items.length; j++) {
+          const b = items[j];
+          const dv = a.v - b.v;
+          const h = Math.max(a.h, b.h);
+          if (dv > h * 1.8) break;
+          const gap = Math.max(a.u, b.u) - Math.min(a.u + a.w, b.u + b.w);
+          const sameLine = dv <= h * 0.5;
+          if ((sameLine && gap <= h) || (!sameLine && gap <= 0)) {
+            parent[find(i)] = find(j);
+          }
+        }
+      }
+      const blocks = new Map();
+      items.forEach((it, i) => {
+        const r = find(i);
+        if (!blocks.has(r)) blocks.set(r, []);
+        blocks.get(r).push(it);
+      });
+
+      for (const block of blocks.values()) {
+        // 上から下に並べ、高さの半分以内のずれは同じ行とみなす
+        const lines = [];
+        let cur = null;
+        for (const it of block) {
+          if (!cur || cur.top - it.v > it.h * 0.5) {
+            cur = { top: it.v, items: [] };
+            lines.push(cur);
+          }
+          cur.items.push(it);
+        }
+
+        // 行の中は左から右に並べてつなぐ。どの文字がどの部品から来たかを覚えておく
+        let text = '';
+        const owner = [];
+        for (const line of lines) {
+          line.items.sort((a, b) => a.u - b.u);
+          for (const it of line.items) {
+            for (let i = 0; i < it.str.length; i++) owner.push(it);
+            text += it.str;
+            owner.push(it);
+            text += ' ';
+          }
+          owner.push(null);
+          text += '\n';
+        }
+
+        RE.lastIndex = 0;
+        let m;
+        while ((m = RE.exec(text)) !== null) {
+          const it = owner[m.index];
+          out.push({
+            page: p,
+            dia: parseInt(m[1], 10),
+            fl: 'FL' + m[2].replace(/\s+/g, ''),
+            x: Math.round(it.x * 10) / 10,
+            y: Math.round(it.y * 10) / 10,
+            text: m[0]
+          });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function countByDia(list) {
+  const map = new Map();
+  for (const h of list) map.set(h.dia, (map.get(h.dia) || 0) + 1);
+  return [...map.entries()].sort((a, b) => a[0] - b[0]);
+}
+
+function countByDiaFl(list) {
+  const map = new Map();
+  for (const h of list) {
+    const k = h.dia + '\t' + h.fl;
+    map.set(k, (map.get(k) || 0) + 1);
+  }
+  return [...map.entries()].map(([k, n]) => {
+    const [dia, fl] = k.split('\t');
+    return { dia: +dia, fl, n };
+  }).sort((a, b) => (a.dia - b.dia) || (flNum(a.fl) - flNum(b.fl)));
+}
+
+function flNum(fl) { return parseInt(fl.replace('FL', ''), 10) || 0; }
+
+function showResult() {
+  sumBody.textContent = '';
+  if (hits.length === 0) {
+    setMsg('スリーブの注記が見つかりませんでした。画像だけのPDF(スキャンしたもの等)の可能性があります。文字情報を持つ電子PDFを使ってください。', 'err');
+    return;
+  }
+  for (const [dia, n] of countByDia(hits)) {
+    const tr = document.createElement('tr');
+    const td1 = document.createElement('td');
+    td1.textContent = dia + 'φ';
+    const td2 = document.createElement('td');
+    td2.className = 'num';
+    td2.textContent = n;
+    tr.append(td1, td2);
+    sumBody.appendChild(tr);
+  }
+  const tr = document.createElement('tr');
+  tr.className = 'total';
+  const td1 = document.createElement('td');
+  td1.textContent = '合計';
+  const td2 = document.createElement('td');
+  td2.className = 'num';
+  td2.textContent = hits.length;
+  tr.append(td1, td2);
+  sumBody.appendChild(tr);
+
+  setMsg('読み込みが終わりました。', 'ok');
+  resultCard.classList.remove('hidden');
+}
+
+dlBtn.addEventListener('click', () => {
+  if (!hits.length) return;
+  const wb = XLSX.utils.book_new();
+
+  const s1 = [['径', '箇所数']];
+  for (const [dia, n] of countByDia(hits)) s1.push([dia + 'φ', n]);
+  s1.push(['合計', hits.length]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(s1), '径別集計');
+
+  const s2 = [['径', 'FL', '箇所数']];
+  for (const r of countByDiaFl(hits)) s2.push([r.dia + 'φ', r.fl, r.n]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(s2), '径・FL別');
+
+  const s3 = [['ページ', '径', 'FL', 'X', 'Y', '注記の原文']];
+  for (const h of hits) s3.push([h.page, h.dia + 'φ', h.fl, h.x, h.y, h.text]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(s3), '一覧');
+
+  XLSX.writeFile(wb, fileBase + '_スリーブ集計.xlsx');
+});
+</script>
+</body>
+</html>
