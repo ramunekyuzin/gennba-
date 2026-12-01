@@ -56,6 +56,12 @@
   }
   button.act:disabled { opacity: .4; cursor: default; }
   .hidden { display: none; }
+  h2 { font-size: 18px; margin: 24px 0 8px; }
+  #boxBody td:first-child { white-space: nowrap; }
+  .chip {
+    display: inline-block; width: 18px; height: 18px; border-radius: 4px;
+    border: 1px solid var(--line); vertical-align: middle; margin-right: 8px;
+  }
 </style>
 </head>
 <body>
@@ -79,6 +85,14 @@
         <tbody id="sumBody"></tbody>
       </table>
     </div>
+    <h2>斜線入りの四角の数(目安)</h2>
+    <div class="scroll">
+      <table>
+        <thead id="boxHead"></thead>
+        <tbody id="boxBody"></tbody>
+      </table>
+    </div>
+    <div class="hint" id="boxNote"></div>
     <button class="act" id="dl">Excelでダウンロード</button>
   </div>
 </div>
@@ -96,8 +110,12 @@ const resultCard = document.getElementById('resultCard');
 const sumHead = document.getElementById('sumHead');
 const sumBody = document.getElementById('sumBody');
 const dlBtn = document.getElementById('dl');
+const boxHead = document.getElementById('boxHead');
+const boxBody = document.getElementById('boxBody');
+const boxNote = document.getElementById('boxNote');
 
 let hits = [];      // {page, dia, fl, x, y, text}
+let boxes = [];     // 斜線入りの四角 {page, color}
 let pageCount = 0;  // PDFのページ数
 let fileBase = 'スリーブ集計';
 
@@ -142,12 +160,25 @@ async function handleFile(file) {
 async function readPdf(data, onProgress) {
   const pdf = await pdfjsLib.getDocument({ data }).promise;
   pageCount = pdf.numPages;
+  boxes = [];
   const out = [];
   for (let p = 1; p <= pdf.numPages; p++) {
     onProgress(p, pdf.numPages);
     const page = await pdf.getPage(p);
     const vp = page.getViewport({ scale: 1 });
     const tc = await page.getTextContent();
+
+    // 図形の線から「斜線入りの四角」を色ごとに数える
+    const segs = await getSegments(page, vp);
+    const byColor = new Map();
+    for (const s of segs) {
+      if (!byColor.has(s.color)) byColor.set(s.color, []);
+      byColor.get(s.color).push(s);
+    }
+    for (const [color, list] of byColor) {
+      if (isGray(color)) continue; // 黒・灰色・白の四角は柱などなので数えない
+      for (let i = findHatchedBoxes(list); i > 0; i--) boxes.push({ page: p, color });
+    }
 
     // 図面の文字は90°・180°などに回して書かれていることがあるので、
     // 文字の向きごとに分け、その文字から見た「上から下・左から右」で並べる
@@ -244,6 +275,136 @@ async function readPdf(data, onProgress) {
   return out;
 }
 
+// ページの図形を線分(画面座標)にばらして、線の色と一緒に返す
+async function getSegments(page, vp) {
+  const ol = await page.getOperatorList();
+  const O = pdfjsLib.OPS;
+  const mul = (m, n) => [
+    m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1],
+    m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3],
+    m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]
+  ];
+  let ctm = vp.transform.slice();
+  let stroke = '0,0,0', fill = '0,0,0';
+  const stack = [];
+  const segs = [];
+  let pending = [];
+  for (let i = 0; i < ol.fnArray.length; i++) {
+    const f = ol.fnArray[i], a = ol.argsArray[i];
+    if (f === O.save) stack.push([ctm, stroke, fill]);
+    else if (f === O.restore) { if (stack.length) [ctm, stroke, fill] = stack.pop(); }
+    else if (f === O.transform) ctm = mul(ctm, a);
+    else if (f === O.setStrokeRGBColor) stroke = Array.from(a).join(',');
+    else if (f === O.setFillRGBColor) fill = Array.from(a).join(',');
+    else if (f === O.constructPath) {
+      const ops = a[0], c = a[1];
+      const P = (x, y) => [ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5]];
+      let k = 0, cur = null, start = null;
+      pending = [];
+      for (const op of ops) {
+        if (op === O.moveTo) { cur = P(c[k], c[k + 1]); start = cur; k += 2; }
+        else if (op === O.lineTo) { const n = P(c[k], c[k + 1]); pending.push([cur, n, false]); cur = n; k += 2; }
+        else if (op === O.curveTo) { const n = P(c[k + 4], c[k + 5]); pending.push([cur, n, true]); cur = n; k += 6; }
+        else if (op === O.curveTo2 || op === O.curveTo3) { const n = P(c[k + 2], c[k + 3]); pending.push([cur, n, true]); cur = n; k += 4; }
+        else if (op === O.closePath) { if (cur && start) pending.push([cur, start, false]); cur = start; }
+        else if (op === O.rectangle) {
+          const x = c[k], y = c[k + 1], w = c[k + 2], h = c[k + 3];
+          const q = [P(x, y), P(x + w, y), P(x + w, y + h), P(x, y + h)];
+          for (let j = 0; j < 4; j++) pending.push([q[j], q[(j + 1) % 4], false]);
+          k += 4;
+        }
+      }
+    } else if (f === O.stroke || f === O.closeStroke) {
+      for (const s of pending) segs.push({ a: s[0], b: s[1], curve: s[2], color: stroke });
+      pending = [];
+    } else if (f === O.fill || f === O.eoFill) {
+      for (const s of pending) segs.push({ a: s[0], b: s[1], curve: s[2], color: fill });
+      pending = [];
+    } else if (f === O.endPath) pending = [];
+  }
+  return segs.filter(s => s.a && s.b);
+}
+
+// 同じ色の線分から、4辺がそろっていて中に斜めの線が2本以上ある小さな四角を数える
+function findHatchedBoxes(segs) {
+  const R = v => Math.round(v * 20) / 20;
+  const key = (x, y) => R(x) + ',' + R(y);
+  const H = [], V = [], D = [];
+  for (const s of segs) {
+    if (s.curve) continue;
+    const [x1, y1] = s.a, [x2, y2] = s.b;
+    const dx = Math.abs(x2 - x1), dy = Math.abs(y2 - y1);
+    if (dy < 0.03 && dx > 0.3 && dx < 8) H.push({ x1: Math.min(x1, x2), x2: Math.max(x1, x2), y: (y1 + y2) / 2 });
+    else if (dx < 0.03 && dy > 0.3 && dy < 8) V.push({ y1: Math.min(y1, y2), y2: Math.max(y1, y2), x: (x1 + x2) / 2 });
+    else if (dx > 0.05 && dy > 0.05 && dx < 8 && dy < 8) D.push(s);
+  }
+  if (!D.length) return 0;
+  const vmap = new Map();
+  for (const v of V) {
+    const k = key(v.x, v.y1);
+    if (!vmap.has(k)) vmap.set(k, []);
+    vmap.get(k).push(v);
+  }
+  const hset = new Set(H.map(h => key(h.x1, h.y) + '|' + key(h.x2, h.y)));
+  const vset = new Set(V.map(v => key(v.x, v.y1) + '|' + key(v.x, v.y2)));
+  const seen = new Set();
+  const found = [];
+  for (const h of H) { // h を上の辺として、左・下・右の辺があるか見る
+    for (const v of vmap.get(key(h.x1, h.y)) || []) {
+      const y2 = v.y2;
+      if (!hset.has(key(h.x1, y2) + '|' + key(h.x2, y2))) continue;
+      if (!vset.has(key(h.x2, h.y) + '|' + key(h.x2, y2))) continue;
+      const b = { x1: h.x1, x2: h.x2, y1: h.y, y2 };
+      const k = [b.x1, b.y1, b.x2, b.y2].map(R).join();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      found.push(b);
+    }
+  }
+  // 斜めの線を1単位の升目に分けておき、四角の中に入っている本数を数える
+  const grid = new Map();
+  for (const d of D) {
+    const k = Math.floor((d.a[0] + d.b[0]) / 2) + ',' + Math.floor((d.a[1] + d.b[1]) / 2);
+    if (!grid.has(k)) grid.set(k, []);
+    grid.get(k).push(d);
+  }
+  let count = 0;
+  for (const b of found) {
+    const ins = p => p[0] >= b.x1 - 0.05 && p[0] <= b.x2 + 0.05 && p[1] >= b.y1 - 0.05 && p[1] <= b.y2 + 0.05;
+    let n = 0;
+    for (let gx = Math.floor(b.x1) - 1; gx <= Math.floor(b.x2) + 1; gx++) {
+      for (let gy = Math.floor(b.y1) - 1; gy <= Math.floor(b.y2) + 1; gy++) {
+        for (const d of grid.get(gx + ',' + gy) || []) if (ins(d.a) && ins(d.b)) n++;
+      }
+    }
+    if (n >= 2) count++;
+  }
+  return count;
+}
+
+// 四角の数を色ごとにまとめる(多い色から)
+function countBoxesByColor() {
+  const map = new Map();
+  for (const b of boxes) {
+    if (!map.has(b.color)) map.set(b.color, []);
+    map.get(b.color).push(b);
+  }
+  return [...map.entries()].sort((a, b) => b[1].length - a[1].length)
+    .map(([color, items]) => ({ color, counts: countsOf(items) }));
+}
+
+// R・G・Bが同じ数字の色(黒・灰色・白)かどうか
+function isGray(color) {
+  const n = color.split(',').map(v => Math.round(+v));
+  return n.length === 3 && n[0] === n[1] && n[1] === n[2];
+}
+
+// 色の数字(0〜255)を画面用の色にする
+function rgbOf(color) {
+  const n = color.split(',').map(v => Math.max(0, Math.min(255, Math.round(+v) || 0)));
+  return 'rgb(' + n.join(',') + ')';
+}
+
 // ページが2枚以上のときだけ、ページごとの列を出す
 function showPages() { return pageCount > 1; }
 
@@ -310,6 +471,21 @@ function showResult() {
   for (const r of countByDia(hits)) addRow(sumBody, [r.dia + 'φ', ...r.counts]);
   addRow(sumBody, ['合計', ...countsOf(hits)], 'total');
 
+  // 斜線入りの四角の数(色見本+色の数字)
+  boxHead.textContent = '';
+  boxBody.textContent = '';
+  addRow(boxHead, ['線の色', showPages() ? '合計' : '個数', ...pageHeaders()], '', 'th');
+  for (const r of countBoxesByColor()) {
+    addRow(boxBody, [r.color, ...r.counts]);
+    const first = boxBody.lastChild.firstChild;
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    chip.style.backgroundColor = rgbOf(r.color);
+    first.insertBefore(chip, first.firstChild);
+  }
+  addRow(boxBody, ['合計', ...countsOf(boxes)], 'total');
+  boxNote.textContent = `注記の数 ${hits.length}個/四角の数 ${boxes.length}個。四角は線の形から数えた目安です(重なっていると数え漏れることがあります)。黒・灰色の四角(柱など)は数えていません。`;
+
   setMsg('読み込みが終わりました。', 'ok');
   resultCard.classList.remove('hidden');
 }
@@ -330,6 +506,16 @@ dlBtn.addEventListener('click', () => {
   const s3 = [['ページ', '径', 'FL', 'X', 'Y', '注記の原文']];
   for (const h of hits) s3.push([h.page, h.dia + 'φ', h.fl, h.x, h.y, h.text]);
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(s3), '一覧');
+
+  const s4 = [['線の色(R,G,B)', showPages() ? '合計' : '個数', ...pageHeaders()]];
+  for (const r of countBoxesByColor()) s4.push([r.color, ...r.counts]);
+  s4.push(['合計', ...countsOf(boxes)]);
+  s4.push([]);
+  s4.push(['注記の数', hits.length]);
+  s4.push(['四角の数', boxes.length]);
+  s4.push(['※四角は線の形から数えた目安です(重なっていると数え漏れることがあります)']);
+  s4.push(['※黒・灰色の四角(柱など)は数えていません']);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(s4), '四角の数');
 
   XLSX.writeFile(wb, fileBase + '_スリーブ集計.xlsx');
 });
