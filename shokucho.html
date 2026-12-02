@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<script src="lock.js"></script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>職長連絡先</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f3f5f8; --card: #fff; --text: #182b43; --sub: #64748b; --line: #e1e7ef;
+      --main: #234e75; --mainText: #fff; --chip: #edf3f8; --chipText: #305675;
+      --tel: #257967; --telText: #fff; --ng: #bc4545;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --bg: #111c2b; --card: #1a283a; --text: #e6edf5; --sub: #a0b0c4; --line: #304155;
+        --main: #5084b6; --chip: #273c54; --chipText: #bbd8f4;
+        --tel: #2f8f78; --ng: #ffa59e;
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      background: var(--bg); color: var(--text); font-size: 16px; line-height: 1.6;
+      max-width: 760px; margin: 0 auto; padding: 24px 16px calc(40px + env(safe-area-inset-bottom));
+    }
+    button, input, textarea, a { -webkit-tap-highlight-color: transparent; font-family: inherit; }
+    button, a { touch-action: manipulation; }
+    button { cursor: pointer; }
+    button:disabled { opacity: .5; cursor: wait; }
+    button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid #70b6da; outline-offset: 3px; }
+    [hidden] { display: none !important; }
+
+    .appHeader { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    h1 { font-size: 24px; letter-spacing: .04em; }
+    .eyebrow { font-size: 11px; letter-spacing: .18em; color: var(--sub); font-weight: 700; }
+    .btn {
+      min-height: 48px; padding: 8px 16px; font-size: 16px; border-radius: 12px;
+      background: var(--card); color: var(--text); border: 1px solid var(--line);
+    }
+    .btn.primary { background: var(--main); color: var(--mainText); border-color: var(--main); font-weight: bold; }
+    .btn.danger { color: var(--ng); border-color: var(--ng); }
+    .btn.danger.armed { background: var(--ng); color: #fff; }
+
+    input[type=search], input[type=text], input[type=tel], textarea {
+      width: 100%; min-height: 54px; padding: 12px 16px; font-size: 16px;
+      border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text);
+    }
+    textarea { min-height: 80px; resize: vertical; }
+
+    .search { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 6px 0 10px; display: flex; gap: 8px; }
+    .search input { flex: 1; }
+    .search .btn { flex: 0 0 auto; white-space: nowrap; }
+    #count { font-size: 14px; color: var(--sub); margin: 0 4px 8px; }
+
+    .person {
+      background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+      padding: 14px 16px; margin-bottom: 10px;
+    }
+    .personHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+    .company { font-size: 18px; font-weight: bold; word-break: break-all; }
+    .tag {
+      display: inline-block; margin-left: 6px; padding: 2px 10px; border-radius: 999px; vertical-align: middle;
+      font-size: 14px; font-weight: normal; background: var(--chip); color: var(--chipText);
+    }
+    .name { font-size: 17px; margin-top: 2px; }
+    .memo { font-size: 15px; color: var(--sub); margin-top: 4px; white-space: pre-wrap; word-break: break-all; }
+    .editBtn { min-height: 44px; padding: 6px 14px; flex: 0 0 auto; }
+    .telBtn {
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+      margin-top: 10px; min-height: 56px; border-radius: 12px;
+      background: var(--tel); color: var(--telText); text-decoration: none;
+      font-size: 20px; font-weight: bold; letter-spacing: .03em;
+    }
+
+    .panel {
+      background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+      padding: 18px 16px; margin-bottom: 16px;
+    }
+    .panel h2 { font-size: 19px; margin-bottom: 12px; }
+    .field { display: block; margin-bottom: 12px; font-size: 15px; color: var(--sub); }
+    .field input, .field textarea { margin-top: 4px; color: var(--text); }
+    .req { color: var(--ng); font-size: 13px; margin-left: 4px; }
+    .formBtns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+    .formBtns .btn { flex: 1 1 120px; }
+
+    .empty { text-align: center; color: var(--sub); padding: 36px 12px; }
+    .empty strong { display: block; color: var(--text); font-size: 17px; margin-bottom: 4px; }
+    #status { text-align: center; color: var(--sub); padding: 12px; min-height: 1em; }
+    #status.err { color: var(--ng); }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  </style>
+</head>
+<body>
+  <header class="appHeader">
+    <div><div class="eyebrow">FOREMEN</div><h1>職長連絡先</h1></div>
+    <button id="reloadBtn" class="btn" onclick="load()">↻ 更新</button>
+  </header>
+
+  <div id="main">
+    <!-- 登録・修正 -->
+    <section id="formView" class="panel" hidden>
+      <h2 id="formTitle">職長を追加</h2>
+      <label class="field">会社名<span class="req">必須</span>
+        <input id="fCompany" type="text" maxlength="60" autocomplete="off">
+      </label>
+      <label class="field">業種
+        <input id="fGyoshu" type="text" maxlength="30" autocomplete="off" placeholder="例: 電気、設備、鳶・土工" list="gyoshuList">
+      </label>
+      <datalist id="gyoshuList"></datalist>
+      <label class="field">職長名<span class="req">必須</span>
+        <input id="fName" type="text" maxlength="40" autocomplete="off">
+      </label>
+      <label class="field">電話番号<span class="req">必須</span>
+        <input id="fTel" type="tel" maxlength="30" autocomplete="off" inputmode="tel" placeholder="例: 090-1234-5678">
+      </label>
+      <label class="field">メモ
+        <textarea id="fMemo" maxlength="200" placeholder="例: 〇日から入場、2次の〇〇さんも同じ番号"></textarea>
+      </label>
+      <div class="formBtns">
+        <button id="saveBtn" class="btn primary" onclick="saveForm()">登録する</button>
+        <button class="btn" onclick="closeForm()">やめる</button>
+      </div>
+      <div class="formBtns" id="deleteRow" hidden>
+        <button id="deleteBtn" class="btn danger" onclick="deleteItem()">この職長を消す</button>
+      </div>
+    </section>
+
+    <div id="listView">
+      <div class="search">
+        <input id="q" type="search" aria-label="検索" placeholder="会社・名前・業種・電話で検索" oninput="render()">
+        <button class="btn primary" onclick="openForm()">＋ 追加</button>
+      </div>
+      <div id="count" role="status"></div>
+      <div id="list"></div>
+    </div>
+  </div>
+
+  <div id="status" role="status" aria-live="polite"></div>
+
+  <script>
+    // ============================================
+    // 職長連絡先GAS WebアプリのURL（デプロイ後に貼る）
+    // ============================================
+    const GAS_URL = 'https://script.google.com/macros/s/AKfycbydtWjAkAb3F06BIs1vRrXoNU50Rw22YdUuNTtXhzcNoZp2spSpwSoF05_cj8n3bKspNw/exec';
+    const CACHE_KEY = 'shokucho-cache';  // 前回の一覧の保存名
+
+    let items = [];
+    let editId = null;   // 修正中の人のID（nullなら新しく追加）
+    let deleteArmed = false;
+    let deleteTimer = null;
+
+    const $ = id => document.getElementById(id);
+
+    // ---------- 起動 ----------
+    // 前回の一覧があれば先に出して、裏で最新を取ってくる
+    (function start() {
+      try {
+        const c = JSON.parse(localStorage.getItem(CACHE_KEY));
+        if (Array.isArray(c)) { items = c; render(); }
+      } catch (e) { /* なくてもOK */ }
+      load();
+    })();
+
+    // ---------- 通信 ----------
+    async function api(body) {
+      if (!GAS_URL) throw new Error('GAS_URL が未設定です');
+      const r = await fetch(GAS_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify(body),
+      });
+      const res = await r.json();
+      if (!res.ok) throw new Error(res.error);
+      return res.result;
+    }
+
+    function handleError(e) {
+      setStatus('エラー: ' + e.message, true);
+    }
+
+    async function load() {
+      const btn = $('reloadBtn');
+      if (btn.disabled) return;
+      btn.disabled = true;
+      setStatus('読み込み中…');
+      try {
+        setItems(await api({ action: 'list' }));
+        setStatus('');
+      } catch (e) {
+        handleError(e);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function setItems(list) {
+      items = Array.isArray(list) ? list : [];
+      try { localStorage.setItem(CACHE_KEY, JSON.stringify(items)); } catch (e) { /* なくてもOK */ }
+      render();
+    }
+
+    // ---------- 一覧 ----------
+    function render() {
+      const q = $('q').value.trim().toLowerCase();
+      const qDigits = q.replace(/[^\d]/g, '');
+      const sorted = items.slice().sort((a, b) =>
+        (a.company || '').localeCompare(b.company || '', 'ja') || (a.name || '').localeCompare(b.name || '', 'ja'));
+      const shown = sorted.filter(p => {
+        if (!q) return true;
+        const text = [p.company, p.gyoshu, p.name, p.tel, p.memo].join(' ').toLowerCase();
+        if (text.includes(q)) return true;
+        return qDigits.length >= 3 && String(p.tel || '').replace(/[^\d]/g, '').includes(qDigits);
+      });
+
+      $('count').textContent = q ? `${shown.length}件 / 全${items.length}件` : `全${items.length}件`;
+
+      const list = $('list');
+      list.replaceChildren();
+      if (!items.length) {
+        list.appendChild(emptyBox('まだ登録がありません', '「＋ 追加」から職長を登録してください。'));
+      } else if (!shown.length) {
+        list.appendChild(emptyBox('見つかりません', '検索の言葉を変えてみてください。'));
+      }
+      shown.forEach(p => list.appendChild(card(p)));
+
+      // 業種の入力候補（登録済みのものから）
+      const dl = $('gyoshuList');
+      dl.replaceChildren();
+      [...new Set(items.map(p => p.gyoshu).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ja'))
+        .forEach(g => { const o = document.createElement('option'); o.value = g; dl.appendChild(o); });
+    }
+
+    function emptyBox(title, text) {
+      const d = el('div', 'empty');
+      d.appendChild(el('strong', '', title));
+      d.appendChild(document.createTextNode(text));
+      return d;
+    }
+
+    function card(p) {
+      const box = el('div', 'person');
+      const head = el('div', 'personHead');
+      const left = el('div');
+      const company = el('div', 'company', p.company);
+      if (p.gyoshu) company.appendChild(el('span', 'tag', p.gyoshu));
+      left.appendChild(company);
+      left.appendChild(el('div', 'name', '職長: ' + p.name));
+      head.appendChild(left);
+      const edit = el('button', 'btn editBtn', '修正');
+      edit.setAttribute('aria-label', `${p.company} ${p.name}さんを修正`);
+      edit.onclick = () => openForm(p);
+      head.appendChild(edit);
+      box.appendChild(head);
+
+      const digits = String(p.tel || '').replace(/[^\d+]/g, '');
+      if (digits) {
+        const a = el('a', 'telBtn', '☎ ' + p.tel);
+        a.href = 'tel:' + digits;
+        a.setAttribute('aria-label', `${p.name}さん(${p.company})に電話 ${p.tel}`);
+        box.appendChild(a);
+      }
+      if (p.memo) box.appendChild(el('div', 'memo', p.memo));
+      return box;
+    }
+
+    function el(tag, cls, text) {
+      const e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text != null) e.textContent = text;
+      return e;
+    }
+
+    // ---------- 登録・修正 ----------
+    function openForm(p) {
+      editId = p ? p.id : null;
+      $('formTitle').textContent = p ? '職長を修正' : '職長を追加';
+      $('saveBtn').textContent = p ? '保存する' : '登録する';
+      $('fCompany').value = p ? p.company : '';
+      $('fGyoshu').value = p ? p.gyoshu : '';
+      $('fName').value = p ? p.name : '';
+      $('fTel').value = p ? p.tel : '';
+      $('fMemo').value = p ? p.memo : '';
+      $('deleteRow').hidden = !p;
+      disarmDelete();
+      $('listView').hidden = true;
+      $('formView').hidden = false;
+      setStatus('');
+      window.scrollTo(0, 0);
+      $('fCompany').focus();
+    }
+
+    function closeForm() {
+      editId = null;
+      disarmDelete();
+      $('formView').hidden = true;
+      $('listView').hidden = false;
+    }
+
+    async function saveForm() {
+      const item = {
+        company: $('fCompany').value.trim(),
+        gyoshu: $('fGyoshu').value.trim(),
+        name: $('fName').value.trim(),
+        tel: $('fTel').value.trim(),
+        memo: $('fMemo').value.trim(),
+      };
+      if (!item.company) { setStatus('会社名を入れてください', true); $('fCompany').focus(); return; }
+      if (!item.name) { setStatus('職長名を入れてください', true); $('fName').focus(); return; }
+      if (!item.tel) { setStatus('電話番号を入れてください', true); $('fTel').focus(); return; }
+
+      const btn = $('saveBtn');
+      btn.disabled = true;
+      setStatus('保存中…');
+      try {
+        const list = editId
+          ? await api({ action: 'update', id: editId, item: item })
+          : await api({ action: 'add', item: item });
+        const done = editId ? '修正しました' : `${item.name}さんを登録しました`;
+        setItems(list);
+        closeForm();
+        setStatus(done);
+      } catch (e) {
+        handleError(e);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    // 消すボタンは2回押し
+    async function deleteItem() {
+      if (!editId) return;
+      if (!deleteArmed) {
+        deleteArmed = true;
+        $('deleteBtn').classList.add('armed');
+        $('deleteBtn').textContent = 'もう一度押すと消します';
+        clearTimeout(deleteTimer);
+        deleteTimer = setTimeout(disarmDelete, 4000);
+        return;
+      }
+      const btn = $('deleteBtn');
+      btn.disabled = true;
+      setStatus('消しています…');
+      try {
+        setItems(await api({ action: 'delete', id: editId }));
+        closeForm();
+        setStatus('消しました');
+      } catch (e) {
+        handleError(e);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function disarmDelete() {
+      deleteArmed = false;
+      clearTimeout(deleteTimer);
+      $('deleteBtn').classList.remove('armed');
+      $('deleteBtn').textContent = 'この職長を消す';
+    }
+
+    function setStatus(msg, isErr) {
+      $('status').textContent = msg;
+      $('status').className = isErr ? 'err' : '';
+    }
+  </script>
+</body>
+</html>
