@@ -79,6 +79,19 @@
   .types label { display: flex; align-items: center; gap: 8px; flex: 1 1 160px; font-size: 16px; }
   .types input[type=radio] { width: 22px; height: 22px; }
   .chip { display: inline-block; width: 18px; height: 18px; border-radius: 4px; flex: none; }
+  .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; margin-top: 10px; }
+  .gallery label {
+    display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px;
+    border: 1px solid var(--line); border-radius: 8px; cursor: pointer; font-size: 16px;
+  }
+  .gallery label.sel { border: 2px solid var(--accent); padding: 7px; }
+  .gallery canvas { background: #fff; border-radius: 4px; width: 88px; height: 88px; }
+  .gallery input { width: 22px; height: 22px; }
+  .types input[type=text] { flex: 1 1 140px; min-width: 0; }
+  .types .cnt { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .types .on { display: flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; }
+  .types .on input { width: 22px; height: 22px; }
+  .types li.off .name, .types li.off .cnt { opacity: .5; }
   .warns { list-style: none; padding: 0; margin: 0 0 8px; }
   .warns li {
     background: var(--warnbg); color: var(--warn); border-radius: 8px;
@@ -124,6 +137,17 @@
       <button id="modeSample" class="on grow">見本を囲む</button>
       <button id="modeCheck" class="grow">確認・直す</button>
     </div>
+    <div class="bar">
+      <button id="galleryBtn" class="grow">このページの記号一覧から選ぶ</button>
+    </div>
+    <div class="panel hidden" id="galleryPanel">
+      <div class="hint" style="margin-top:0">このページにくり返し出てくる形を集めました。数えたい記号にチェックを入れて「選んだ記号を数える」を押してください。「約○か所」は目安で、選んだあとに探し直して正しい数を出します。柱や通り芯など、数えない形もまざっています。</div>
+      <div class="gallery" id="gallery"></div>
+      <div class="bar" style="margin-top:10px">
+        <button class="main grow" id="galleryOk">選んだ記号を数える</button>
+        <button id="galleryClose">閉じる</button>
+      </div>
+    </div>
     <div class="viewer" id="viewer">
       <div id="stage">
         <canvas id="pc"></canvas>
@@ -145,7 +169,7 @@
 
     <h2>数える記号</h2>
     <ul class="types" id="types"></ul>
-    <div class="hint" id="typesHint">まだ見本がありません。図面の中の記号を指でなぞって四角で囲んでください。</div>
+    <div class="hint" id="typesHint">まだ記号がありません。「このページの記号一覧から選ぶ」で選ぶか、「見本を囲む」で図面の中の記号を囲んでください。</div>
   </div>
 
   <div class="card hidden" id="resultCard">
@@ -216,6 +240,8 @@ async function openFile(file) {
     const data = new Uint8Array(await file.arrayBuffer());
     pdf = await pdfjsLib.getDocument({ data }).promise;
     pages = []; types = []; found = {}; added = {}; pending = null; selType = null; typeSeq = 0;
+    $('galleryPanel').classList.add('hidden');
+    $('samplePanel').classList.add('hidden');
     for (let p = 1; p <= pdf.numPages; p++) {
       setMsg(`図面名を読んでいます… ${p} / ${pdf.numPages} ページ`);
       const page = await pdf.getPage(p);
@@ -660,7 +686,7 @@ function drawOverlay(box) {
   g.clearRect(0, 0, ov.width, ov.height);
   g.setTransform(k, 0, 0, k, -region[0] * dpr(), -region[1] * dpr());
   const lw = 2 / scale;
-  for (const t of types) {
+  for (const t of types.filter(t => t.on)) {
     const ms = (found[cur] || {})[t.id] || [];
     for (const m of ms) {
       if (m.hidden) continue;
@@ -692,7 +718,7 @@ function drawOverlay(box) {
   }
   for (const a of added[cur] || []) {
     const t = types.find(x => x.id === a.typeId);
-    if (!t) continue;
+    if (!t || !t.on) continue;
     const r = Math.max(t.tpl.hw, t.tpl.hh) + 0.8;
     g.lineWidth = lw * 1.5;
     g.strokeStyle = t.color;
@@ -761,6 +787,142 @@ ov.addEventListener('pointerup', async e => {
 });
 ov.addEventListener('pointercancel', () => { dragStart = null; drawOverlay(); });
 
+// 見本から数える記号を1つ登録する
+function newType(tpl, name, page) {
+  const id = ++typeSeq;
+  const t = {
+    id, name: name || ('記号' + id), on: true,
+    color: COLORS[(id - 1) % COLORS.length], tpl, src: page
+  };
+  types.push(t);
+  selType = t.id;
+  return t;
+}
+const searchPages = () => pages.filter(pg => pg.counted || pg.page === cur).map(pg => pg.page);
+
+// ---------- このページの記号一覧 ----------
+// 長すぎない線がつながったかたまりを集め、大きさ・線の数・線の長さの合計が同じものをまとめる。
+// 3か所以上あるものを、多い順に一覧にする
+function discoverSymbols(idx) {
+  const segs = idx.segs;
+  const ok = segs.map(s => s.len <= 15);
+  const par = segs.map((_, i) => i);
+  const fd = i => { while (par[i] !== i) i = par[i] = par[par[i]]; return i; };
+  for (let i = 0; i < segs.length; i++) {
+    if (!ok[i]) continue;
+    const s = segs[i];
+    for (const [x, y] of [[s.x1, s.y1], [s.x2, s.y2]]) {
+      const gx = Math.floor(x / idx.C), gy = Math.floor(y / idx.C);
+      for (let a = gx - 1; a <= gx + 1; a++) for (let b = gy - 1; b <= gy + 1; b++) {
+        for (const k of idx.grid.get(a + ',' + b) || []) {
+          if (k === i || !ok[k] || fd(k) === fd(i)) continue;
+          if (distSeg(x, y, segs[k]) <= 0.04) par[fd(i)] = fd(k);
+        }
+      }
+    }
+  }
+  const comps = new Map();
+  for (let i = 0; i < segs.length; i++) {
+    if (!ok[i]) continue;
+    const r = fd(i), s = segs[i];
+    let c = comps.get(r);
+    if (!c) comps.set(r, c = { n: 0, len: 0, b: [1e9, 1e9, -1e9, -1e9] });
+    c.n++;
+    c.len += s.len;
+    c.b = [Math.min(c.b[0], s.x1, s.x2), Math.min(c.b[1], s.y1, s.y2), Math.max(c.b[2], s.x1, s.x2), Math.max(c.b[3], s.y1, s.y2)];
+  }
+  const groups = new Map();
+  for (const c of comps.values()) {
+    const w = c.b[2] - c.b[0], h = c.b[3] - c.b[1];
+    if (c.n < 3 || Math.max(w, h) < 1 || Math.max(w, h) > 15 || Math.min(w, h) < 0.5) continue;
+    const q = v => Math.round(v / 0.25);
+    const key = [q(Math.min(w, h)), q(Math.max(w, h)), c.n, Math.round(c.len / 0.5)].join('|');
+    let g = groups.get(key);
+    if (!g) groups.set(key, g = { n: 0, b: c.b });
+    g.n++;
+  }
+  const out = [];
+  for (const g of [...groups.values()].filter(g => g.n >= 3).sort((a, b) => b.n - a.n)) {
+    if (out.length >= 40) break;
+    const m = 0.1;
+    const tpl = makeTemplate(idx, g.b[0] - m, g.b[1] - m, g.b[2] + m, g.b[3] + m);
+    if (tpl && tpl.segs.length >= 3) out.push({ n: g.n, tpl });
+  }
+  return out;
+}
+
+// 見本の線を小さな絵にする
+function drawThumb(canvas, tpl, size) {
+  const d = dpr(), S = size || 88;
+  canvas.width = S * d;
+  canvas.height = S * d;
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  const k = (S * 0.82) / (2 * Math.max(tpl.hw, tpl.hh)) * d;
+  g.setTransform(k, 0, 0, k, S * d / 2, S * d / 2);
+  g.strokeStyle = '#000';
+  g.lineWidth = 1.4 * d / k;
+  g.beginPath();
+  for (const s of tpl.segs) { g.moveTo(s.x1, s.y1); g.lineTo(s.x2, s.y2); }
+  g.stroke();
+}
+
+let galleryItems = [];
+$('galleryBtn').addEventListener('click', async () => {
+  if (!pdf || busy) return;
+  busy = true;
+  setMsg(`${cur}ページの記号を集めています…`);
+  await tick();
+  try {
+    galleryItems = discoverSymbols(await ensureIndex(cur));
+    const box = $('gallery');
+    box.textContent = '';
+    galleryItems.forEach((it, i) => {
+      const lb = document.createElement('label');
+      const cv = document.createElement('canvas');
+      drawThumb(cv, it.tpl);
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.dataset.i = i;
+      cb.addEventListener('change', () => lb.classList.toggle('sel', cb.checked));
+      const tx = document.createElement('span');
+      tx.textContent = `約${it.n}か所`;
+      lb.appendChild(cv);
+      lb.appendChild(cb);
+      lb.appendChild(tx);
+      box.appendChild(lb);
+    });
+    $('galleryPanel').classList.remove('hidden');
+    setMsg(galleryItems.length
+      ? `${cur}ページから ${galleryItems.length} 種類の形を集めました。`
+      : 'くり返し出てくる記号が見つかりませんでした。「見本を囲む」で記号を囲んでください。', galleryItems.length ? 'ok' : 'err');
+  } catch (err) {
+    console.error(err);
+    setMsg('記号を集めている途中でエラーになりました: ' + (err && err.message ? err.message : err), 'err');
+  }
+  busy = false;
+});
+$('galleryClose').addEventListener('click', () => $('galleryPanel').classList.add('hidden'));
+$('galleryOk').addEventListener('click', async () => {
+  if (busy) return;
+  const picked = [...$('gallery').querySelectorAll('input:checked')].map(cb => galleryItems[+cb.dataset.i]);
+  if (!picked.length) { setMsg('数えたい記号にチェックを入れてください。', 'err'); return; }
+  busy = true;
+  $('galleryPanel').classList.add('hidden');
+  try {
+    const list = picked.map(it => newType(it.tpl, '', cur));
+    for (const t of list) await searchType(t, searchPages());
+    setMsg(`${list.length} 種類を数えました。下の「数える記号」で名前を付けて、「確認・直す」で枠を確かめてください。`, 'ok');
+  } catch (err) {
+    console.error(err);
+    setMsg('探している途中でエラーになりました: ' + (err && err.message ? err.message : err), 'err');
+  }
+  busy = false;
+  refreshAll();
+  drawOverlay();
+});
+
 $('sampleCancel').addEventListener('click', () => {
   pending = null;
   $('samplePanel').classList.add('hidden');
@@ -770,18 +932,11 @@ $('sampleCancel').addEventListener('click', () => {
 $('sampleOk').addEventListener('click', async () => {
   if (!pending || busy) return;
   busy = true;
-  const t = {
-    id: ++typeSeq,
-    name: $('sampleName').value.trim() || ('記号' + typeSeq),
-    color: COLORS[(typeSeq - 1) % COLORS.length],
-    tpl: pending.tpl, src: pending.page
-  };
-  types.push(t);
-  selType = t.id;
+  const t = newType(pending.tpl, $('sampleName').value.trim(), pending.page);
   pending = null;
   $('samplePanel').classList.add('hidden');
   try {
-    await searchType(t, pages.filter(pg => pg.counted || pg.page === cur).map(pg => pg.page));
+    await searchType(t, searchPages());
     const n = countOf(t.id).total;
     setMsg(`「${t.name}」を ${n} 個見つけました。「確認・直す」で枠を見て、違うものはタップで外し、漏れはタップで足してください。`, 'ok');
   } catch (err) {
@@ -801,7 +956,7 @@ ov.addEventListener('click', e => {
   const ad = added[cur];
   for (let i = 0; i < ad.length; i++) {
     const t = types.find(t => t.id === ad[i].typeId);
-    if (t && Math.hypot(ad[i].x - x, ad[i].y - y) <= Math.max(t.tpl.hw, t.tpl.hh) + 1) {
+    if (t && t.on && Math.hypot(ad[i].x - x, ad[i].y - y) <= Math.max(t.tpl.hw, t.tpl.hh) + 1) {
       ad.splice(i, 1);
       refreshAll(); drawOverlay();
       return;
@@ -809,7 +964,7 @@ ov.addEventListener('click', e => {
   }
   // 見つけた枠をタップしたら、外す/戻す
   let best = null;
-  for (const t of types) {
+  for (const t of types.filter(t => t.on)) {
     for (const m of found[cur][t.id] || []) {
       if (m.hidden) continue;
       const d = Math.hypot(m.x - x, m.y - y);
@@ -822,8 +977,8 @@ ov.addEventListener('click', e => {
     return;
   }
   // 何もない所をタップしたら、選んでいる種類を足す
-  const t = types.find(t => t.id === selType);
-  if (!t) { setMsg('足す記号の種類を下の一覧で選んでください。', 'err'); return; }
+  const t = types.find(t => t.id === selType && t.on);
+  if (!t) { setMsg('足す記号の種類を下の一覧で選んでください(「数える」に印のある記号だけ足せます)。', 'err'); return; }
   ad.push({ x, y, typeId: t.id });
   refreshAll(); drawOverlay();
 });
@@ -848,6 +1003,7 @@ async function goPage(p) {
   if (!pdf || p < 1 || p > pages.length) return;
   pending = null;
   $('samplePanel').classList.add('hidden');
+  $('galleryPanel').classList.add('hidden');
   await showPage(p);
 }
 // 拡大・縮小。(ax, ay) は viewer の中の位置(px)で、そこにある図面の点が動かないようにする
@@ -925,7 +1081,7 @@ function countOf(typeId) {
 // 同じ名前の見本は1つの種類として数える(形の少し違う同じ記号を、見本を足して拾うため)
 function groups() {
   const map = new Map();
-  for (const t of types) {
+  for (const t of types.filter(t => t.on)) {
     if (!map.has(t.name)) map.set(t.name, { name: t.name, color: t.color, ids: [] });
     map.get(t.name).ids.push(t.id);
   }
@@ -992,16 +1148,42 @@ function refreshAll() {
   $('typesHint').classList.toggle('hidden', types.length > 0);
   for (const t of types) {
     const li = document.createElement('li');
-    const lb = document.createElement('label');
+    if (!t.on) li.className = 'off';
     const rb = document.createElement('input');
     rb.type = 'radio'; rb.name = 'selType'; rb.checked = t.id === selType;
+    rb.setAttribute('aria-label', '確認・直すで足すときの種類にする');
+    rb.title = '確認・直すで足すときの種類';
+    rb.style.width = rb.style.height = '22px';
     rb.addEventListener('change', () => { selType = t.id; });
-    lb.appendChild(rb);
-    lb.appendChild(chip(t.color));
-    const nm = document.createElement('span');
-    nm.textContent = `${t.name} ${countOf(t.id).total}個`;
-    lb.appendChild(nm);
-    li.appendChild(lb);
+    li.appendChild(rb);
+    li.appendChild(chip(t.color));
+    const th = document.createElement('canvas');
+    th.style.cssText = 'width:44px;height:44px;background:#fff;border-radius:4px;flex:none';
+    drawThumb(th, t.tpl, 44);
+    li.appendChild(th);
+    const nm = document.createElement('input');
+    nm.type = 'text';
+    nm.className = 'name';
+    nm.value = t.name;
+    nm.setAttribute('aria-label', '記号の名前');
+    nm.addEventListener('change', () => {
+      t.name = nm.value.trim() || ('記号' + t.id);
+      refreshAll();
+    });
+    li.appendChild(nm);
+    const cnt = document.createElement('span');
+    cnt.className = 'cnt';
+    cnt.textContent = `${countOf(t.id).total}個`;
+    li.appendChild(cnt);
+    const onLb = document.createElement('label');
+    onLb.className = 'on';
+    const onCb = document.createElement('input');
+    onCb.type = 'checkbox';
+    onCb.checked = t.on;
+    onCb.addEventListener('change', () => { t.on = onCb.checked; refreshAll(); drawOverlay(); });
+    onLb.appendChild(onCb);
+    onLb.appendChild(document.createTextNode('数える'));
+    li.appendChild(onLb);
     const del = document.createElement('button');
     del.textContent = '消す';
     del.addEventListener('click', () => {
@@ -1095,14 +1277,14 @@ $('dl').addEventListener('click', () => {
   const s3 = [['ページ', '種類', 'X', 'Y', '状態', '図面名']];
   const r1 = v => Math.round(v * 10) / 10;
   for (const pg of pages) {
-    for (const t of types) {
+    for (const t of types.filter(t => t.on)) {
       for (const m of (found[pg.page][t.id] || []).filter(m => !m.hidden)) {
         s3.push([pg.page, t.name, r1(m.x), r1(m.y), (m.state === 'excluded' ? '外した' : '見つけた') + (pg.counted ? '' : '(数えないページ)'), pg.title]);
       }
     }
     for (const a of added[pg.page]) {
       const t = types.find(x => x.id === a.typeId);
-      if (t) s3.push([pg.page, t.name, r1(a.x), r1(a.y), '足した' + (pg.counted ? '' : '(数えないページ)'), pg.title]);
+      if (t && t.on) s3.push([pg.page, t.name, r1(a.x), r1(a.y), '足した' + (pg.counted ? '' : '(数えないページ)'), pg.title]);
     }
   }
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(s3), '一覧');
