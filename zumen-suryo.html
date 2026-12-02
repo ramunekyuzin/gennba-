@@ -834,8 +834,9 @@ function setMode(m) {
   $('modeCheck').classList.toggle('on', m === 'check');
   ov.classList.toggle('drawing', m === 'sample');
   $('modeHint').textContent = m === 'sample'
-    ? '見本を囲む:図面の中の記号を1つ、指(マウス)でなぞって四角で囲みます。図面を動かすときは「確認・直す」に切り替えてください。'
-    : '確認・直す:枠をタップすると外します(灰色の×)。もう一度タップで戻ります。枠のない所をタップすると、下で選んでいる種類を足します(丸に＋)。足した印をタップすると消えます。';
+    ? '見本を囲む:図面の中の記号を1つ、マウスの左ボタン(または指)でなぞって四角で囲みます。'
+    : '確認・直す:枠をクリック(タップ)すると外します(灰色の×)。もう一度で戻ります。枠のない所をクリックすると、下で選んでいる種類を足します(丸に＋)。足した印をクリックすると消えます。';
+  $('modeHint').textContent += ' PCでは、ホイールで拡大・縮小、右ボタンかホイールボタンのドラッグで図面を動かせます。';
 }
 $('modeSample').addEventListener('click', () => setMode('sample'));
 $('modeCheck').addEventListener('click', () => setMode('check'));
@@ -849,20 +850,61 @@ async function goPage(p) {
   $('samplePanel').classList.add('hidden');
   await showPage(p);
 }
-function zoomBy(f) {
+// 拡大・縮小。(ax, ay) は viewer の中の位置(px)で、そこにある図面の点が動かないようにする
+let zoomTimer = null;
+function zoomBy(f, ax, ay, later) {
   if (!pdf) return;
-  const cx = (viewer.scrollLeft + viewer.clientWidth / 2) / scale;
-  const cy = (viewer.scrollTop + viewer.clientHeight / 2) / scale;
-  zoom = Math.max(1, Math.min(zoom * f, 64));
+  if (ax === undefined) { ax = viewer.clientWidth / 2; ay = viewer.clientHeight / 2; }
+  const px = (viewer.scrollLeft + ax) / scale;
+  const py = (viewer.scrollTop + ay) / scale;
+  const z = Math.max(1, Math.min(zoom * f, 64));
+  if (z === zoom) return;
+  zoom = z;
   const page = pages[cur - 1];
   const fit = Math.max(0.05, (viewer.clientWidth - 2) / page.w);
   scale = fit * zoom;
   stage.style.width = Math.ceil(page.w * scale) + 'px';
   stage.style.height = Math.ceil(page.h * scale) + 'px';
-  viewer.scrollLeft = cx * scale - viewer.clientWidth / 2;
-  viewer.scrollTop = cy * scale - viewer.clientHeight / 2;
-  renderRegion();
+  viewer.scrollLeft = px * scale - ax;
+  viewer.scrollTop = py * scale - ay;
+  clearTimeout(zoomTimer);
+  if (later) zoomTimer = setTimeout(renderRegion, 120); // ホイールを回している間はまとめて描く
+  else renderRegion();
 }
+
+// マウスのホイールで、マウスの位置を中心に拡大・縮小する
+viewer.addEventListener('wheel', e => {
+  if (!pdf) return;
+  e.preventDefault();
+  const r = viewer.getBoundingClientRect();
+  zoomBy(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - r.left, e.clientY - r.top, true);
+}, { passive: false });
+
+// 右ボタンかホイールボタンでドラッグすると図面を動かす(どちらのモードでも)
+let pan = null;
+viewer.addEventListener('pointerdown', e => {
+  if (!pdf || e.pointerType !== 'mouse' || (e.button !== 1 && e.button !== 2)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  pan = { x: e.clientX, y: e.clientY, sl: viewer.scrollLeft, st: viewer.scrollTop, id: e.pointerId };
+  try { viewer.setPointerCapture(e.pointerId); } catch (err) {}
+  viewer.style.cursor = 'grabbing';
+}, true);
+viewer.addEventListener('pointermove', e => {
+  if (!pan) return;
+  viewer.scrollLeft = pan.sl - (e.clientX - pan.x);
+  viewer.scrollTop = pan.st - (e.clientY - pan.y);
+});
+const endPan = () => {
+  if (!pan) return;
+  try { viewer.releasePointerCapture(pan.id); } catch (e) {}
+  pan = null;
+  viewer.style.cursor = '';
+};
+viewer.addEventListener('pointerup', endPan);
+viewer.addEventListener('pointercancel', endPan);
+viewer.addEventListener('contextmenu', e => e.preventDefault());
+viewer.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); }); // ホイールボタンの自動スクロールを止める
 $('zoomIn').addEventListener('click', () => zoomBy(2));
 $('zoomOut').addEventListener('click', () => zoomBy(0.5));
 $('zoomFit').addEventListener('click', () => { zoom = 1; if (pdf) showPage(cur); });
