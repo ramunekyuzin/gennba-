@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>図面の数量集計</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  :root {
+    --bg: #f3f5f8; --card: #fff; --text: #222; --sub: #777; --line: #ccd;
+    --row: #f6f7f9; --accent: #1565c0; --drop: #eef4fc;
+    --err: #c62828; --ok: #2e7d32; --warn: #b26a00; --warnbg: #fff4e0;
+    --shadow: 0 1px 4px rgba(0,0,0,.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121417; --card: #1e2227; --text: #eaeaea; --sub: #aaa; --line: #3a3f46;
+      --row: #2a2f36; --accent: #4a8be0; --drop: #1a2533;
+      --err: #ef7a6e; --ok: #5fc97c; --warn: #f0b45a; --warnbg: #33290f;
+      --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px;
+    font-family: -apple-system, "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif;
+    font-size: 16px; background: var(--bg); color: var(--text);
+  }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 4px 0 16px; }
+  h2 { font-size: 18px; margin: 24px 0 8px; }
+  .card {
+    background: var(--card); border-radius: 12px; padding: 16px;
+    box-shadow: var(--shadow); margin-bottom: 16px;
+  }
+  .drop {
+    border: 2px dashed var(--line); border-radius: 12px; padding: 32px 16px;
+    text-align: center; cursor: pointer; background: var(--drop);
+  }
+  .drop.over { border-color: var(--accent); }
+  .drop .big { font-size: 18px; font-weight: bold; }
+  .hint { font-size: 14px; color: var(--sub); margin-top: 6px; }
+  .msg { font-size: 16px; margin-top: 12px; min-height: 22px; word-break: break-all; }
+  .msg.err { color: var(--err); }
+  .msg.ok { color: var(--ok); }
+  label { display: block; font-size: 16px; margin-top: 12px; }
+  input[type=text], input[type=number] {
+    width: 100%; font-size: 16px; padding: 12px; margin-top: 4px;
+    border: 1px solid var(--line); border-radius: 8px;
+    background: var(--bg); color: var(--text); font-family: inherit;
+  }
+  .row2 { display: flex; gap: 12px; }
+  .row2 > div { flex: 1; }
+  details summary { font-size: 16px; cursor: pointer; padding: 8px 0; }
+  .warns { list-style: none; padding: 0; margin: 0 0 8px; }
+  .warns li {
+    background: var(--warnbg); color: var(--warn); border-radius: 8px;
+    padding: 10px 12px; margin-bottom: 8px; font-weight: bold;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 16px; }
+  th, td { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  th { text-align: left; color: var(--sub); white-space: nowrap; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .scroll { overflow-x: auto; }
+  tr.total td { font-weight: bold; border-bottom: none; }
+  tr.bad td { color: var(--warn); font-weight: bold; }
+  button.act {
+    width: 100%; font-size: 18px; font-weight: bold; margin-top: 16px;
+    padding: 16px; border: none; border-radius: 10px; cursor: pointer;
+    background: #1565c0; color: #fff; font-family: inherit;
+  }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>図面の数量集計</h1>
+
+  <div class="card">
+    <details>
+      <summary>数える注記の設定(初期値はスリーブ用)</summary>
+      <div class="row2">
+        <div>
+          <label for="baseName">基準の呼び名</label>
+          <input type="text" id="baseName" value="FL">
+        </div>
+        <div>
+          <label for="relName">項目の呼び名</label>
+          <input type="text" id="relName" value="径">
+        </div>
+      </div>
+      <label for="baseRe">基準の文字(正規表現)</label>
+      <input type="text" id="baseRe" value="FL\s*[+-]\s*\d+" autocapitalize="off" spellcheck="false">
+      <div class="hint">1箇所に必ず1つ書かれている文字にしてください。この数を箇所数にします。</div>
+      <label for="relRe">関連する文字(正規表現)</label>
+      <input type="text" id="relRe" value="\d{2,4}\s*[φΦøØ]" autocapitalize="off" spellcheck="false">
+      <label for="maxDist">結び付ける距離(この距離より遠いものは結び付けない)</label>
+      <input type="number" id="maxDist" value="60" min="1" inputmode="numeric">
+      <div class="hint">設定を変えたら、PDFをもう一度選んでください。</div>
+    </details>
+  </div>
+
+  <div class="card">
+    <div class="drop" id="drop">
+      <div class="big">PDFをここにドロップ</div>
+      <div class="hint">またはタップしてファイルを選ぶ</div>
+    </div>
+    <input type="file" id="file" accept="application/pdf,.pdf" class="hidden">
+    <div class="hint">PDFはこの端末のブラウザの中だけで読み取ります。外部には送りません。</div>
+    <div class="msg" id="msg"></div>
+  </div>
+
+  <div class="card hidden" id="resultCard">
+    <ul class="warns" id="warns"></ul>
+    <h2>集計(全体図を基準。拡大図は合計に入れていません)</h2>
+    <div class="scroll"><table><thead id="sumHead"></thead><tbody id="sumBody"></tbody></table></div>
+    <h2>ページごとの内訳</h2>
+    <div class="scroll"><table><thead id="pageHead"></thead><tbody id="pageBody"></tbody></table></div>
+    <button class="act" id="dl">Excelでダウンロード</button>
+  </div>
+</div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+const $ = id => document.getElementById(id);
+const drop = $('drop'), fileInput = $('file'), msg = $('msg'), resultCard = $('resultCard');
+
+let notes = [];   // 1箇所1行 {page, item, base, x, y, text, state}
+let pages = [];   // ページごとの情報 {page, title, floor, part, kind, counted, base, fixed, unknown, cut}
+let cfg = null;   // 読んだときの設定
+let fileBase = '図面集計';
+
+function setMsg(text, cls) {
+  msg.textContent = text;
+  msg.className = 'msg' + (cls ? ' ' + cls : '');
+}
+
+drop.addEventListener('click', () => fileInput.click());
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', e => {
+  e.preventDefault();
+  drop.classList.remove('over');
+  const f = e.dataTransfer.files[0];
+  if (f) handleFile(f);
+});
+fileInput.addEventListener('change', () => {
+  const f = fileInput.files[0];
+  if (f) handleFile(f);
+  fileInput.value = '';
+});
+
+function readSettings() {
+  const baseName = $('baseName').value.trim() || '基準';
+  const relName = $('relName').value.trim() || '項目';
+  let baseRe, relRe;
+  try { baseRe = new RegExp($('baseRe').value, 'g'); } catch (e) { throw new Error('基準の文字の正規表現が正しくありません'); }
+  try { relRe = new RegExp($('relRe').value, 'g'); } catch (e) { throw new Error('関連する文字の正規表現が正しくありません'); }
+  const maxDist = parseFloat($('maxDist').value) || 60;
+  return { baseName, relName, baseRe, relRe, maxDist };
+}
+
+async function handleFile(file) {
+  if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
+    setMsg('PDFファイルを選んでください。', 'err');
+    return;
+  }
+  fileBase = file.name.replace(/\.pdf$/i, '');
+  resultCard.classList.add('hidden');
+  try {
+    cfg = readSettings();
+    const data = new Uint8Array(await file.arrayBuffer());
+    await readPdf(data, cfg, (p, n) => setMsg(`読み込み中… ${p} / ${n} ページ目`));
+    showResult();
+  } catch (err) {
+    console.error(err);
+    setMsg('読み込めませんでした: ' + (err && err.message ? err.message : err), 'err');
+  }
+}
+
+// 全角を半角にそろえる(図面名の読み取り用)
+const norm = s => s.normalize('NFKC');
+const clean = s => s.replace(/\s+/g, '');
+
+// PDFを読んで、ページごとに注記を数え、図面名を読む
+async function readPdf(data, cfg, onProgress) {
+  const pdf = await pdfjsLib.getDocument({ data }).promise;
+  notes = [];
+  pages = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    onProgress(p, pdf.numPages);
+    const page = await pdf.getPage(p);
+    const vp = page.getViewport({ scale: 1 });
+    const tc = await page.getTextContent();
+    const items = toItems(tc, vp);
+    const info = readTitle(items, p);
+    const { bases, rels } = findMatches(items, cfg);
+    pair(bases, rels, cfg.maxDist);
+
+    let fixed = 0, unknown = 0, cut = 0;
+    for (const b of bases) {
+      if (b.mate) {
+        fixed++;
+        notes.push({ page: p, item: clean(b.mate.text), base: clean(b.text), x: b.x, y: b.y,
+          text: b.mate.text + ' ' + b.text, state: '決まった' });
+      } else {
+        unknown++;
+        notes.push({ page: p, item: '不明', base: clean(b.text), x: b.x, y: b.y, text: b.text, state: '不明' });
+      }
+    }
+    for (const r of rels) {
+      if (r.mate) continue;
+      cut++;
+      notes.push({ page: p, item: clean(r.text), base: '', x: r.x, y: r.y, text: r.text, state: '切れた注記' });
+    }
+    pages.push(Object.assign(info, { base: bases.length, fixed, unknown, cut }));
+  }
+  judgePages();
+}
+
+// 文字の部品に、向き・位置をつける
+function toItems(tc, vp) {
+  const out = [];
+  for (const it of tc.items) {
+    if (!it.str || !it.str.trim()) continue; // 空白だけの部品は離れた文字をつないでしまうので使わない
+    const t = it.transform;
+    const deg = Math.round(Math.atan2(t[1], t[0]) * 180 / Math.PI);
+    const rad = deg * Math.PI / 180;
+    const cos = Math.cos(rad), sin = Math.sin(rad);
+    const [vx, vy] = vp.convertToViewportPoint(t[4], t[5]); // 画面座標(左上が原点)
+    out.push({
+      str: it.str, deg,
+      u: t[4] * cos + t[5] * sin,       // 文字の進む向きの位置
+      v: -t[4] * sin + t[5] * cos,      // 行の位置(大きいほど上)
+      h: Math.hypot(t[2], t[3]) || 1,   // 文字の高さ
+      w: Math.abs(it.width) || 0,       // 文字列の長さ
+      x: Math.round(vx * 10) / 10, y: Math.round(vy * 10) / 10
+    });
+  }
+  return out;
+}
+
+// 近い文字をかたまりにまとめ、かたまりの中を読む順に並べて、基準の文字と関連する文字を探す
+function findMatches(all, cfg) {
+  const bases = [], rels = [];
+  const groups = new Map();
+  for (const it of all) {
+    if (!groups.has(it.deg)) groups.set(it.deg, []);
+    groups.get(it.deg).push(it);
+  }
+  let blockId = 0;
+  for (const items of groups.values()) {
+    // 同じ行で隣り合う/すぐ上下の行で横位置が重なる文字を1つのかたまりにする
+    items.sort((a, b) => b.v - a.v);
+    const parent = items.map((_, i) => i);
+    const find = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+    for (let i = 0; i < items.length; i++) {
+      const a = items[i];
+      for (let j = i + 1; j < items.length; j++) {
+        const b = items[j];
+        const dv = a.v - b.v;
+        const h = Math.max(a.h, b.h);
+        if (dv > h * 1.8) break;
+        const gap = Math.max(a.u, b.u) - Math.min(a.u + a.w, b.u + b.w);
+        const sameLine = dv <= h * 0.5;
+        if ((sameLine && gap <= h) || (!sameLine && gap <= 0)) parent[find(i)] = find(j);
+      }
+    }
+    const blocks = new Map();
+    items.forEach((it, i) => {
+      const r = find(i);
+      if (!blocks.has(r)) blocks.set(r, []);
+      blocks.get(r).push(it);
+    });
+
+    for (const block of blocks.values()) {
+      blockId++;
+      // 上から下、行の中は左から右につなぐ。どの文字がどの部品から来たかを覚えておく
+      const lines = [];
+      let cur = null;
+      for (const it of block) {
+        if (!cur || cur.top - it.v > it.h * 0.5) { cur = { top: it.v, items: [] }; lines.push(cur); }
+        cur.items.push(it);
+      }
+      let text = '';
+      const owner = [];
+      for (const line of lines) {
+        line.items.sort((a, b) => a.u - b.u);
+        for (const it of line.items) {
+          for (let i = 0; i < it.str.length; i++) owner.push(it);
+          text += it.str + ' ';
+          owner.push(it);
+        }
+        owner.push(null);
+        text += '\n';
+      }
+      const scan = (re, list) => {
+        re.lastIndex = 0;
+        let m;
+        while ((m = re.exec(text)) !== null) {
+          if (m[0] === '') { re.lastIndex++; continue; }
+          const it = owner[m.index] || owner.find(o => o);
+          list.push({ text: m[0].trim(), x: it.x, y: it.y, block: blockId, pos: m.index, mate: null });
+        }
+      };
+      scan(cfg.baseRe, bases);
+      scan(cfg.relRe, rels);
+    }
+  }
+  return { bases, rels };
+}
+
+// 基準の文字と関連する文字を1対1で結び付ける
+function pair(bases, rels, maxDist) {
+  // 1) 同じかたまりの中で数が同じなら、出現順で結び付ける
+  const byBlock = new Map();
+  const put = (o, k) => {
+    if (!byBlock.has(o.block)) byBlock.set(o.block, { b: [], r: [] });
+    byBlock.get(o.block)[k].push(o);
+  };
+  bases.forEach(o => put(o, 'b'));
+  rels.forEach(o => put(o, 'r'));
+  for (const g of byBlock.values()) {
+    if (!g.b.length || g.b.length !== g.r.length) continue;
+    g.b.sort((a, b) => a.pos - b.pos);
+    g.r.sort((a, b) => a.pos - b.pos);
+    g.b.forEach((b, i) => {
+      const r = g.r[i];
+      if (Math.hypot(b.x - r.x, b.y - r.y) > maxDist) return;
+      b.mate = r; r.mate = b;
+    });
+  }
+  // 2) 残ったものは、近い組から順に結び付ける
+  const cand = [];
+  for (const b of bases) {
+    if (b.mate) continue;
+    for (const r of rels) {
+      if (r.mate) continue;
+      const d = Math.hypot(b.x - r.x, b.y - r.y);
+      if (d <= maxDist) cand.push([d, b, r]);
+    }
+  }
+  cand.sort((a, b) => a[0] - b[0]);
+  for (const [, b, r] of cand) {
+    if (b.mate || r.mate) continue;
+    b.mate = r; r.mate = b;
+  }
+}
+
+// 表題部の図面名を読む(「…階…図」「…伏…図」で、いちばん大きな文字のもの)
+function readTitle(items, p) {
+  let best = null;
+  for (const it of items) {
+    const s = norm(it.str).trim();
+    if (s.length > 40 || /FL/.test(s)) continue;
+    if (!/(階|伏)/.test(s) || !/図\s*([(]\s*\d+\s*[)])?$/.test(s)) continue;
+    if (!best || it.h > best.h) best = it;
+  }
+  const info = { page: p, title: '', floor: '', part: 0, keyParts: 0 };
+  if (!best) return info;
+  let title = norm(best.str).trim();
+  const bld = items.find(it => it !== best && /^\S{1,4}棟$/.test(norm(it.str).trim()) &&
+    Math.hypot(it.x - best.x, it.y - best.y) < 60);
+  if (bld) title = norm(bld.str).trim() + ' ' + title;
+  info.title = title;
+  const name = norm(best.str).trim();
+  const fm = name.match(/^(.*?)階?伏/) || name.match(/^(.*?)階/);
+  info.floor = fm ? fm[1].replace(/\s+/g, '') : '';
+  const pm = name.match(/[(]\s*(\d+)\s*[)]\s*$/);
+  if (pm) info.part = parseInt(pm[1], 10);
+  // キープランにある (1)(2)… の数(分割の数)
+  const keys = new Set();
+  for (const it of items) {
+    const m = norm(it.str).trim().match(/^[(]\s*(\d+)\s*[)]$/);
+    if (m) keys.add(+m[1]);
+  }
+  info.keyParts = keys.size ? Math.max(...keys) : 0;
+  return info;
+}
+
+// 全体図・拡大図・一部を決め、合計に入れるページを決める
+function judgePages() {
+  for (const pg of pages) {
+    pg.counted = true;
+    if (!pg.title) { pg.kind = '図面名が読めない'; continue; }
+    if (!pg.part) { pg.kind = '全体'; continue; }
+    const whole = pages.some(o => o !== pg && !o.part && o.title && o.floor === pg.floor);
+    if (whole) { pg.kind = '拡大図(照合用)'; pg.counted = false; continue; }
+    // 全体図が無いとき:同じ階の (1)(2)… がそろっているか
+    const have = new Set(pages.filter(o => o.part && o.floor === pg.floor).map(o => o.part));
+    let complete = pg.keyParts > 0;
+    for (let i = 1; i <= pg.keyParts; i++) if (!have.has(i)) complete = false;
+    pg.kind = complete ? '一部(分割はそろっている)' : '一部(範囲が不完全)';
+  }
+}
+
+const countedPages = () => pages.filter(pg => pg.counted).map(pg => pg.page);
+const multi = () => pages.length > 1;
+const pageHeaders = () => multi() ? pages.map(pg => pg.page + 'ページ' + (pg.counted ? '' : '(照合用)')) : [];
+
+// 合計(合計に入れるページだけ)と、ページごとの数
+function countsOf(list) {
+  const cp = countedPages();
+  const row = [list.filter(n => cp.includes(n.page)).length];
+  if (multi()) for (const pg of pages) row.push(list.filter(n => n.page === pg.page).length);
+  return row;
+}
+
+const located = () => notes.filter(n => n.state !== '切れた注記'); // 箇所として数えるもの
+
+function itemSort(a, b) {
+  if (a === '不明') return 1;
+  if (b === '不明') return -1;
+  const na = parseFloat(a), nb = parseFloat(b);
+  if (!isNaN(na) && !isNaN(nb) && na !== nb) return na - nb;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function groupBy(list, keyFn) {
+  const map = new Map();
+  for (const n of list) {
+    const k = keyFn(n);
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push(n);
+  }
+  return map;
+}
+
+function byItem() {
+  const map = groupBy(located(), n => n.item);
+  if (!map.has('不明')) map.set('不明', []); // 不明は0件でも出す
+  return [...map.entries()].sort((a, b) => itemSort(a[0], b[0]))
+    .map(([item, list]) => ({ item, counts: countsOf(list) }));
+}
+
+function byItemBase() {
+  const map = groupBy(located(), n => n.item + '\t' + n.base);
+  return [...map.entries()].map(([k, list]) => {
+    const [item, base] = k.split('\t');
+    return { item, base, counts: countsOf(list) };
+  }).sort((a, b) => itemSort(a.item, b.item) || itemSort(a.base.replace(/^\D+/, ''), b.base.replace(/^\D+/, '')));
+}
+
+function warnings() {
+  const w = [];
+  const cp = countedPages();
+  const unknown = pages.filter(pg => pg.counted).reduce((s, pg) => s + pg.unknown, 0);
+  const cut = pages.reduce((s, pg) => s + pg.cut, 0);
+  for (const pg of pages) {
+    if (pg.kind === '一部(範囲が不完全)') w.push(`${pg.page}ページ「${pg.title}」は図面の一部だけです。範囲が不完全なので、この数は全体の数ではありません。`);
+    if (pg.kind === '拡大図(照合用)') w.push(`${pg.page}ページ「${pg.title}」は拡大図なので合計に入れていません(照合用)。`);
+    if (pg.kind === '図面名が読めない') w.push(`${pg.page}ページは図面名が読めず、全体図か一部か判定できません。`);
+  }
+  if (unknown) w.push(`${cfg.relName}が結び付かなかった注記(不明)が ${unknown} 件あります。`);
+  if (cut) w.push(`${cfg.baseName}の無い注記(切れた注記)が ${cut} 件あります。箇所数には入れていません。`);
+  if (!cp.length) w.push('合計に入れるページがありません。');
+  return w;
+}
+
+function addRow(parent, cells, cls, cellTag) {
+  const tr = document.createElement('tr');
+  if (cls) tr.className = cls;
+  cells.forEach((v, i) => {
+    const td = document.createElement(cellTag || 'td');
+    if (typeof v === 'number') td.className = 'num';
+    td.textContent = v;
+    tr.appendChild(td);
+  });
+  parent.appendChild(tr);
+}
+
+function pageRows() {
+  return pages.map(pg => [pg.page, pg.title || '(読めない)', pg.kind, pg.counted ? '入れる' : '入れない',
+    pg.base, pg.fixed, pg.unknown, pg.cut]);
+}
+const pageHeader = () => ['ページ', '図面名', '判定', '合計に', '箇所数', '決まった数', '不明', '切れた注記'];
+
+function showResult() {
+  for (const id of ['warns', 'sumHead', 'sumBody', 'pageHead', 'pageBody']) $(id).textContent = '';
+  if (!notes.length) {
+    setMsg('注記が見つかりませんでした。画像だけのPDF(スキャンしたもの等)か、設定の正規表現が図面と合っていない可能性があります。', 'err');
+    return;
+  }
+  for (const t of warnings()) {
+    const li = document.createElement('li');
+    li.textContent = t;
+    $('warns').appendChild(li);
+  }
+  addRow($('sumHead'), [cfg.relName, multi() ? '合計' : '箇所数', ...pageHeaders()], '', 'th');
+  for (const r of byItem()) addRow($('sumBody'), [r.item, ...r.counts], r.item === '不明' && r.counts[0] ? 'bad' : '');
+  addRow($('sumBody'), ['合計', ...countsOf(located())], 'total');
+
+  addRow($('pageHead'), pageHeader(), '', 'th');
+  for (const r of pageRows()) addRow($('pageBody'), r, r[2] === '一部(範囲が不完全)' || r[6] || r[7] ? 'bad' : '');
+
+  setMsg('読み込みが終わりました。', 'ok');
+  resultCard.classList.remove('hidden');
+}
+
+// シート名に使えない文字を外す
+const sheetName = s => s.replace(/[\\\/?*\[\]:]/g, '').slice(0, 31) || 'Sheet';
+
+$('dl').addEventListener('click', () => {
+  if (!notes.length) return;
+  const wb = XLSX.utils.book_new();
+  const A = cfg.relName, B = cfg.baseName;
+
+  const s1 = [[A, multi() ? '合計' : '箇所数', ...pageHeaders()]];
+  for (const r of byItem()) s1.push([r.item, ...r.counts]);
+  s1.push(['合計', ...countsOf(located())]);
+  s1.push([]);
+  s1.push(['ページごとの内訳']);
+  s1.push(pageHeader());
+  for (const r of pageRows()) s1.push(r);
+  s1.push([]);
+  for (const t of warnings()) s1.push(['※' + t]);
+  s1.push(['※合計は全体図を基準にしています。拡大図は照合用で合計に入れていません。']);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(s1), sheetName(A + '別集計'));
+
+  const s2 = [[A, B, multi() ? '合計' : '箇所数', ...pageHeaders()]];
+  for (const r of byItemBase()) s2.push([r.item, r.base, ...r.counts]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(s2), sheetName(A + '・' + B + '別'));
+
+  const s3 = [['ページ', A, B, 'X', 'Y', '注記の原文', '状態']];
+  for (const n of notes) {
+    const pg = pages.find(o => o.page === n.page);
+    const state = pg && !pg.counted && n.state !== '切れた注記' ? n.state + '(照合用)' : n.state;
+    s3.push([n.page, n.item, n.base, n.x, n.y, n.text, state]);
+  }
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(s3), '一覧');
+
+  XLSX.writeFile(wb, fileBase + '_数量集計.xlsx');
+});
+</script>
+</body>
+</html>
