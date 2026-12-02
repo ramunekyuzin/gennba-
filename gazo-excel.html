@@ -49,6 +49,18 @@
       position: absolute; top: 4px; right: 4px; width: 44px; height: 44px; padding: 0;
       border-radius: 50%; background: rgba(0,0,0,.6); color: #fff; font-size: 20px; line-height: 44px;
     }
+    .item { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; cursor: grab; }
+    .item img { -webkit-user-drag: none; pointer-events: none; }
+    .item.dragging { opacity: .3; }
+    .ghost {
+      position: fixed; z-index: 10; pointer-events: none; opacity: .9; margin: 0;
+      transform: scale(1.06); box-shadow: 0 8px 24px rgba(0,0,0,.35); cursor: grabbing;
+    }
+    .dropline {
+      position: fixed; z-index: 9; width: 5px; border-radius: 3px;
+      background: var(--accent); pointer-events: none; display: none;
+    }
+    .hint { color: var(--sub); margin: -4px 0 10px; }
     .pagehead { grid-column: 1 / -1; font-weight: bold; font-size: 16px; margin-top: 6px; }
     #status { text-align: center; margin-top: 10px; min-height: 22px; }
     .ok { color: var(--ok); } .ng { color: var(--danger); }
@@ -63,7 +75,9 @@
     <button id="pickBtn">画像を選ぶ</button>
     <input type="file" id="file" accept="image/*" multiple>
     <div id="info">まだ画像がありません</div>
+    <div class="hint" id="hint" hidden>画像を長押し(PCはつかんで)動かすと、並び順を変えられます</div>
     <div class="grid" id="grid"></div>
+    <div class="dropline" id="dropline"></div>
     <button class="sub" id="clearBtn" hidden>全部外す</button>
   </div>
 
@@ -141,13 +155,132 @@
       const del = document.createElement('button');
       del.className = 'del'; del.textContent = '×'; del.setAttribute('aria-label', (i + 1) + '枚目を外す');
       del.onclick = () => { images.splice(i, 1); render(); };
+      img.draggable = false;
+      d.dataset.index = i;
+      d.addEventListener('pointerdown', onDown);
+      d.addEventListener('contextmenu', e => e.preventDefault());
       d.append(img, no, del);
       g.appendChild(d);
     });
     const n = images.length;
     $('info').textContent = n ? '全' + n + '枚 → ' + Math.ceil(n / PER_PAGE) + 'ページ' : 'まだ画像がありません';
+    $('hint').hidden = n < 2;
     $('makeBtn').disabled = !n;
     $('clearBtn').hidden = !n;
+  }
+
+  // ---- 長押し(PCはつかんで)で並び替え ----
+  const LONG_MS = 300, MOVE_TOL = 10, EDGE = 70;
+  let press = null; // { el, from, x, y, timer, id, type }
+  let drag = null;  // { el, ghost, from, to, dx, dy, x, y, raf }
+
+  function onDown(e) {
+    if (e.target.closest('.del') || drag || images.length < 2) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const el = e.currentTarget;
+    press = { el, from: +el.dataset.index, x: e.clientX, y: e.clientY, id: e.pointerId, type: e.pointerType };
+    if (e.pointerType !== 'mouse') press.timer = setTimeout(() => startDrag(press.x, press.y), LONG_MS);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }
+
+  function onMove(e) {
+    if (press && e.pointerId === press.id && !drag) {
+      const moved = Math.hypot(e.clientX - press.x, e.clientY - press.y);
+      if (press.type === 'mouse') {
+        if (moved > 5) startDrag(e.clientX, e.clientY);
+      } else if (moved > MOVE_TOL) {
+        endPress(); // 長押し前に動いた → ふつうのスクロール
+        return;
+      } else {
+        press.x = e.clientX; press.y = e.clientY;
+      }
+    }
+    if (drag) {
+      e.preventDefault();
+      drag.x = e.clientX; drag.y = e.clientY;
+      moveGhost(); findDrop();
+    }
+  }
+
+  function onUp() {
+    if (drag) finishDrag();
+    endPress();
+  }
+
+  function endPress() {
+    if (press) clearTimeout(press.timer);
+    press = null;
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onUp);
+  }
+
+  // つかんでいる間は画面がスクロールしないようにする(スマホ)
+  document.addEventListener('touchmove', e => { if (drag) e.preventDefault(); }, { passive: false });
+
+  function startDrag(x, y) {
+    if (!press || drag) return;
+    const el = press.el, r = el.getBoundingClientRect();
+    const ghost = el.cloneNode(true);
+    ghost.classList.add('ghost');
+    ghost.style.width = r.width + 'px'; ghost.style.height = r.height + 'px';
+    document.body.appendChild(ghost);
+    el.classList.add('dragging');
+    drag = { el, ghost, from: press.from, to: press.from, dx: x - r.left, dy: y - r.top, x, y };
+    if (navigator.vibrate) navigator.vibrate(20);
+    moveGhost(); findDrop();
+    drag.raf = requestAnimationFrame(autoScroll);
+  }
+
+  function moveGhost() {
+    drag.ghost.style.left = (drag.x - drag.dx) + 'px';
+    drag.ghost.style.top = (drag.y - drag.dy) + 'px';
+  }
+
+  // 指の位置にいちばん近い画像の、前か後ろに入れる
+  function findDrop() {
+    const items = Array.from($('grid').querySelectorAll('.item'));
+    let best = null, bestD = Infinity;
+    for (const it of items) {
+      const r = it.getBoundingClientRect();
+      const d = Math.hypot(drag.x - (r.left + r.width / 2), drag.y - (r.top + r.height / 2));
+      if (d < bestD) { bestD = d; best = { it, r }; }
+    }
+    if (!best) return;
+    const idx = +best.it.dataset.index;
+    const after = drag.x > best.r.left + best.r.width / 2;
+    drag.to = idx + (after ? 1 : 0); // 「この位置の前に入れる」番号(0〜枚数)
+    const line = $('dropline');
+    line.style.display = 'block';
+    line.style.top = best.r.top + 'px';
+    line.style.height = best.r.height + 'px';
+    line.style.left = ((after ? best.r.right + 5 : best.r.left - 5) - 2.5) + 'px';
+  }
+
+  function autoScroll() {
+    if (!drag) return;
+    const h = window.innerHeight;
+    let v = 0;
+    if (drag.y < EDGE) v = -Math.ceil((EDGE - drag.y) / 4);
+    else if (drag.y > h - EDGE) v = Math.ceil((drag.y - (h - EDGE)) / 4);
+    if (v) { window.scrollBy(0, v); findDrop(); }
+    drag.raf = requestAnimationFrame(autoScroll);
+  }
+
+  function finishDrag() {
+    const { from, to, ghost, el, raf } = drag;
+    cancelAnimationFrame(raf);
+    ghost.remove(); el.classList.remove('dragging');
+    $('dropline').style.display = 'none';
+    drag = null;
+    const dest = to > from ? to - 1 : to;
+    if (dest !== from) {
+      const [moved] = images.splice(from, 1);
+      images.splice(dest, 0, moved);
+      render();
+    }
   }
 
   async function makeExcel() {
