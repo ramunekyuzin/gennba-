@@ -4,121 +4,158 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>図面の数量集計</title>
+<title>図面の数量集計(記号の拾い出し)</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
   :root {
-    --bg: #f3f5f8; --card: #fff; --text: #222; --sub: #777; --line: #ccd;
-    --row: #f6f7f9; --accent: #1565c0; --drop: #eef4fc;
-    --err: #c62828; --ok: #2e7d32; --warn: #b26a00; --warnbg: #fff4e0;
+    --bg: #f3f5f8; --card: #fff; --text: #222; --sub: #666; --line: #ccd;
+    --accent: #1565c0; --drop: #eef4fc; --btn: #e8edf3;
+    --err: #c62828; --ok: #2e7d32; --warn: #8a5200; --warnbg: #fff4e0;
     --shadow: 0 1px 4px rgba(0,0,0,.08);
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #121417; --card: #1e2227; --text: #eaeaea; --sub: #aaa; --line: #3a3f46;
-      --row: #2a2f36; --accent: #4a8be0; --drop: #1a2533;
+      --accent: #4a8be0; --drop: #1a2533; --btn: #2a3038;
       --err: #ef7a6e; --ok: #5fc97c; --warn: #f0b45a; --warnbg: #33290f;
       --shadow: none;
     }
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0; padding: 16px;
+    margin: 0; padding: 12px;
     font-family: -apple-system, "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif;
     font-size: 16px; background: var(--bg); color: var(--text);
   }
-  .wrap { max-width: 760px; margin: 0 auto; }
-  h1 { font-size: 20px; margin: 4px 0 16px; }
-  h2 { font-size: 18px; margin: 24px 0 8px; }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 4px 0 12px; }
+  h2 { font-size: 18px; margin: 20px 0 8px; }
   .card {
-    background: var(--card); border-radius: 12px; padding: 16px;
-    box-shadow: var(--shadow); margin-bottom: 16px;
+    background: var(--card); border-radius: 12px; padding: 14px;
+    box-shadow: var(--shadow); margin-bottom: 14px;
   }
   .drop {
-    border: 2px dashed var(--line); border-radius: 12px; padding: 32px 16px;
+    border: 2px dashed var(--line); border-radius: 12px; padding: 28px 16px;
     text-align: center; cursor: pointer; background: var(--drop);
   }
   .drop.over { border-color: var(--accent); }
   .drop .big { font-size: 18px; font-weight: bold; }
-  .hint { font-size: 14px; color: var(--sub); margin-top: 6px; }
-  .msg { font-size: 16px; margin-top: 12px; min-height: 22px; word-break: break-all; }
+  .hint { font-size: 14px; color: var(--sub); margin-top: 6px; line-height: 1.5; }
+  .msg { font-size: 16px; margin-top: 10px; min-height: 22px; word-break: break-all; }
   .msg.err { color: var(--err); }
   .msg.ok { color: var(--ok); }
-  label { display: block; font-size: 16px; margin-top: 12px; }
-  input[type=text], input[type=number] {
-    width: 100%; font-size: 16px; padding: 12px; margin-top: 4px;
-    border: 1px solid var(--line); border-radius: 8px;
-    background: var(--bg); color: var(--text); font-family: inherit;
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .bar select { flex: 1 1 0; min-width: 0; }
+  .bar .grow { flex: 1 1 0; }
+  select, input[type=text] {
+    font-size: 16px; padding: 10px; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--bg); color: var(--text); font-family: inherit; min-height: 44px;
   }
-  .row2 { display: flex; gap: 12px; }
-  .row2 > div { flex: 1; }
-  details summary { font-size: 16px; cursor: pointer; padding: 8px 0; }
+  button {
+    font-size: 16px; font-family: inherit; min-height: 44px; min-width: 44px;
+    padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--btn); color: var(--text); cursor: pointer;
+  }
+  button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.main { background: #1565c0; color: #fff; border: none; font-weight: bold; }
+  button:disabled { opacity: .4; cursor: default; }
+  .viewer {
+    position: relative; overflow: auto; max-height: 70vh; border: 1px solid var(--line);
+    border-radius: 8px; background: #fff;
+  }
+  .viewer { height: 70vh; }
+  #stage { position: relative; }
+  #pc, #ov { position: absolute; left: 0; top: 0; display: block; }
+  #ov.drawing { touch-action: none; cursor: crosshair; }
+  .modehint { font-size: 15px; margin: 8px 0 0; color: var(--sub); }
+  .panel { border: 2px solid var(--accent); border-radius: 10px; padding: 12px; margin-top: 10px; }
+  .panel input[type=text] { width: 100%; margin: 6px 0 10px; }
+  .types { list-style: none; padding: 0; margin: 0; }
+  .types li {
+    display: flex; align-items: center; gap: 10px; padding: 8px 0;
+    border-bottom: 1px solid var(--line); flex-wrap: wrap;
+  }
+  .types label { display: flex; align-items: center; gap: 8px; flex: 1 1 160px; font-size: 16px; }
+  .types input[type=radio] { width: 22px; height: 22px; }
+  .chip { display: inline-block; width: 18px; height: 18px; border-radius: 4px; flex: none; }
   .warns { list-style: none; padding: 0; margin: 0 0 8px; }
   .warns li {
     background: var(--warnbg); color: var(--warn); border-radius: 8px;
     padding: 10px 12px; margin-bottom: 8px; font-weight: bold;
   }
   table { width: 100%; border-collapse: collapse; font-size: 16px; }
-  th, td { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); }
   th { text-align: left; color: var(--sub); white-space: nowrap; }
   td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td input[type=checkbox] { width: 22px; height: 22px; }
   .scroll { overflow-x: auto; }
+  #sumBody td:first-child, #pageBody td:nth-child(3) { white-space: nowrap; }
   tr.total td { font-weight: bold; border-bottom: none; }
-  tr.bad td { color: var(--warn); font-weight: bold; }
-  button.act {
-    width: 100%; font-size: 18px; font-weight: bold; margin-top: 16px;
-    padding: 16px; border: none; border-radius: 10px; cursor: pointer;
-    background: #1565c0; color: #fff; font-family: inherit;
-  }
-  .hidden { display: none; }
+  .hidden { display: none !important; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>図面の数量集計</h1>
-
-  <div class="card">
-    <details>
-      <summary>数える注記の設定(初期値はスリーブ用)</summary>
-      <div class="row2">
-        <div>
-          <label for="baseName">基準の呼び名</label>
-          <input type="text" id="baseName" value="FL">
-        </div>
-        <div>
-          <label for="relName">項目の呼び名</label>
-          <input type="text" id="relName" value="径">
-        </div>
-      </div>
-      <label for="baseRe">基準の文字(正規表現)</label>
-      <input type="text" id="baseRe" value="FL\s*[+-]\s*\d+" autocapitalize="off" spellcheck="false">
-      <div class="hint">1箇所に必ず1つ書かれている文字にしてください。この数を箇所数にします。</div>
-      <label for="relRe">関連する文字(正規表現)</label>
-      <input type="text" id="relRe" value="\d{2,4}\s*[φΦøØ]" autocapitalize="off" spellcheck="false">
-      <label for="maxDist">結び付ける距離(この距離より遠いものは結び付けない)</label>
-      <input type="number" id="maxDist" value="60" min="1" inputmode="numeric">
-      <div class="hint">設定を変えたら、PDFをもう一度選んでください。</div>
-    </details>
-  </div>
+  <h1>図面の数量集計(記号の拾い出し)</h1>
 
   <div class="card">
     <div class="drop" id="drop">
-      <div class="big">PDFをここにドロップ</div>
+      <div class="big">図面PDFをここにドロップ</div>
       <div class="hint">またはタップしてファイルを選ぶ</div>
     </div>
     <input type="file" id="file" accept="application/pdf,.pdf" class="hidden">
-    <div class="hint">PDFはこの端末のブラウザの中だけで読み取ります。外部には送りません。</div>
+    <div class="hint">PDFはこの端末のブラウザの中だけで読み取ります。外部には送りません。CADから出した電子PDF向けです(スキャンした画像のPDFでは記号を探せません)。</div>
     <div class="msg" id="msg"></div>
+  </div>
+
+  <div class="card hidden" id="viewCard">
+    <div class="bar">
+      <button id="prev" aria-label="前のページ">◀</button>
+      <select id="pageSel" aria-label="ページ"></select>
+      <button id="next" aria-label="次のページ">▶</button>
+    </div>
+    <div class="bar">
+      <button id="zoomOut" aria-label="縮小">－</button>
+      <button id="zoomFit">全体</button>
+      <button id="zoomIn" aria-label="拡大">＋</button>
+    </div>
+    <div class="bar">
+      <button id="modeSample" class="on grow">見本を囲む</button>
+      <button id="modeCheck" class="grow">確認・直す</button>
+    </div>
+    <div class="viewer" id="viewer">
+      <div id="stage">
+        <canvas id="pc"></canvas>
+        <canvas id="ov" class="drawing"></canvas>
+      </div>
+    </div>
+    <div class="modehint" id="modeHint"></div>
+
+    <div class="panel hidden" id="samplePanel">
+      <div id="sampleInfo"></div>
+      <label for="sampleName">この記号の名前</label>
+      <input type="text" id="sampleName" placeholder="例:コンセント 2口">
+      <div class="hint" style="margin:-4px 0 10px">登録ずみの記号と同じ名前にすると、1つの種類として合わせて数えます(壁と重なって拾えなかった記号を、2つめの見本として足すとき用)。</div>
+      <div class="bar">
+        <button class="main" id="sampleOk">この見本で探す</button>
+        <button id="sampleCancel">やり直す</button>
+      </div>
+    </div>
+
+    <h2>数える記号</h2>
+    <ul class="types" id="types"></ul>
+    <div class="hint" id="typesHint">まだ見本がありません。図面の中の記号を指でなぞって四角で囲んでください。</div>
   </div>
 
   <div class="card hidden" id="resultCard">
     <ul class="warns" id="warns"></ul>
-    <h2>集計(全体図を基準。拡大図は合計に入れていません)</h2>
+    <h2>集計</h2>
     <div class="scroll"><table><thead id="sumHead"></thead><tbody id="sumBody"></tbody></table></div>
-    <h2>ページごとの内訳</h2>
+    <h2>ページごと</h2>
+    <div class="hint">「数える」に印のあるページだけを合計に入れます。図面名が平面図のページに最初から印を付けています。</div>
     <div class="scroll"><table><thead id="pageHead"></thead><tbody id="pageBody"></tbody></table></div>
-    <button class="act" id="dl">Excelでダウンロード</button>
+    <button class="main" id="dl" style="width:100%;margin-top:16px;font-size:18px;padding:14px">Excelでダウンロード</button>
   </div>
 </div>
 
@@ -127,414 +164,911 @@ pdfjsLib.GlobalWorkerOptions.workerSrc =
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
 const $ = id => document.getElementById(id);
-const drop = $('drop'), fileInput = $('file'), msg = $('msg'), resultCard = $('resultCard');
+const COLORS = ['#e53935', '#1e88e5', '#43a047', '#fb8c00', '#8e24aa', '#00897b', '#d81b60', '#6d4c41'];
 
-let notes = [];   // 1箇所1行 {page, item, base, x, y, text, state}
-let pages = [];   // ページごとの情報 {page, title, floor, part, kind, counted, base, fixed, unknown, cut}
-let cfg = null;   // 読んだときの設定
+let pdf = null;
 let fileBase = '図面集計';
+let pages = [];       // {page, title, floor, part, keyParts, kind, counted, w, h, idx}
+let types = [];       // {id, name, color, tpl, src}
+let found = {};       // found[page][typeId] = [{x, y, th, state:'auto'|'excluded'}]
+let added = {};       // added[page] = [{x, y, typeId}]
+let cur = 1;          // 表示中のページ
+let zoom = 1;         // 全体表示に対する倍率
+let mode = 'sample';  // 'sample' | 'check'
+let pending = null;   // 囲んだ直後の見本
+let selType = null;   // 追加するときの種類
+let busy = false;
+let typeSeq = 0;
 
 function setMsg(text, cls) {
-  msg.textContent = text;
-  msg.className = 'msg' + (cls ? ' ' + cls : '');
+  $('msg').textContent = text;
+  $('msg').className = 'msg' + (cls ? ' ' + cls : '');
 }
+const tick = () => new Promise(r => setTimeout(r, 0));
+const norm = s => s.normalize('NFKC');
 
-drop.addEventListener('click', () => fileInput.click());
+// ---------- ファイル ----------
+const drop = $('drop');
+drop.addEventListener('click', () => $('file').click());
 drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
 drop.addEventListener('dragleave', () => drop.classList.remove('over'));
 drop.addEventListener('drop', e => {
   e.preventDefault();
   drop.classList.remove('over');
   const f = e.dataTransfer.files[0];
-  if (f) handleFile(f);
+  if (f) openFile(f);
 });
-fileInput.addEventListener('change', () => {
-  const f = fileInput.files[0];
-  if (f) handleFile(f);
-  fileInput.value = '';
+$('file').addEventListener('change', () => {
+  const f = $('file').files[0];
+  if (f) openFile(f);
+  $('file').value = '';
 });
 
-function readSettings() {
-  const baseName = $('baseName').value.trim() || '基準';
-  const relName = $('relName').value.trim() || '項目';
-  let baseRe, relRe;
-  try { baseRe = new RegExp($('baseRe').value, 'g'); } catch (e) { throw new Error('基準の文字の正規表現が正しくありません'); }
-  try { relRe = new RegExp($('relRe').value, 'g'); } catch (e) { throw new Error('関連する文字の正規表現が正しくありません'); }
-  const maxDist = parseFloat($('maxDist').value) || 60;
-  return { baseName, relName, baseRe, relRe, maxDist };
-}
-
-async function handleFile(file) {
+async function openFile(file) {
+  if (busy) return;
   if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
     setMsg('PDFファイルを選んでください。', 'err');
     return;
   }
-  fileBase = file.name.replace(/\.pdf$/i, '');
-  resultCard.classList.add('hidden');
+  busy = true;
   try {
-    cfg = readSettings();
+    fileBase = file.name.replace(/\.pdf$/i, '');
     const data = new Uint8Array(await file.arrayBuffer());
-    await readPdf(data, cfg, (p, n) => setMsg(`読み込み中… ${p} / ${n} ページ目`));
-    showResult();
+    pdf = await pdfjsLib.getDocument({ data }).promise;
+    pages = []; types = []; found = {}; added = {}; pending = null; selType = null; typeSeq = 0;
+    for (let p = 1; p <= pdf.numPages; p++) {
+      setMsg(`図面名を読んでいます… ${p} / ${pdf.numPages} ページ`);
+      const page = await pdf.getPage(p);
+      const vp = page.getViewport({ scale: 1 });
+      const tc = await page.getTextContent();
+      pages.push(Object.assign(readTitle(tc, vp), { page: p, w: vp.width, h: vp.height, idx: null }));
+      found[p] = {}; added[p] = [];
+    }
+    judgePages();
+    const sel = $('pageSel');
+    sel.textContent = '';
+    for (const pg of pages) {
+      const o = document.createElement('option');
+      o.value = pg.page;
+      o.textContent = `${pg.page}ページ ${pg.title || '(図面名なし)'}`;
+      sel.appendChild(o);
+    }
+    $('viewCard').classList.remove('hidden');
+    cur = (pages.find(pg => pg.counted) || pages[0]).page;
+    zoom = 1;
+    setMode('sample');
+    await showPage(cur);
+    refreshAll();
+    setMsg(`${pdf.numPages}ページを読みました。数えたい記号を1つ、指でなぞって囲んでください。`, 'ok');
   } catch (err) {
     console.error(err);
-    setMsg('読み込めませんでした: ' + (err && err.message ? err.message : err), 'err');
+    setMsg('PDFを読み込めませんでした: ' + (err && err.message ? err.message : err), 'err');
   }
+  busy = false;
 }
 
-// 全角を半角にそろえる(図面名の読み取り用)
-const norm = s => s.normalize('NFKC');
-const clean = s => s.replace(/\s+/g, '');
-
-// PDFを読んで、ページごとに注記を数え、図面名を読む
-async function readPdf(data, cfg, onProgress) {
-  const pdf = await pdfjsLib.getDocument({ data }).promise;
-  notes = [];
-  pages = [];
-  for (let p = 1; p <= pdf.numPages; p++) {
-    onProgress(p, pdf.numPages);
-    const page = await pdf.getPage(p);
-    const vp = page.getViewport({ scale: 1 });
-    const tc = await page.getTextContent();
-    const items = toItems(tc, vp);
-    const info = readTitle(items, p);
-    const { bases, rels } = findMatches(items, cfg);
-    pair(bases, rels, cfg.maxDist);
-
-    let fixed = 0, unknown = 0, cut = 0;
-    for (const b of bases) {
-      if (b.mate) {
-        fixed++;
-        notes.push({ page: p, item: clean(b.mate.text), base: clean(b.text), x: b.x, y: b.y,
-          text: b.mate.text + ' ' + b.text, state: '決まった' });
-      } else {
-        unknown++;
-        notes.push({ page: p, item: '不明', base: clean(b.text), x: b.x, y: b.y, text: b.text, state: '不明' });
-      }
-    }
-    for (const r of rels) {
-      if (r.mate) continue;
-      cut++;
-      notes.push({ page: p, item: clean(r.text), base: '', x: r.x, y: r.y, text: r.text, state: '切れた注記' });
-    }
-    pages.push(Object.assign(info, { base: bases.length, fixed, unknown, cut }));
-  }
-  judgePages();
-}
-
-// 文字の部品に、向き・位置をつける
-function toItems(tc, vp) {
-  const out = [];
+// ---------- 図面名の読み取りと判定 ----------
+// 文字を行にまとめ、「…平面図」「…伏図」のような図面名をいちばん大きな文字から探す
+function readTitle(tc, vp) {
+  const items = [];
   for (const it of tc.items) {
-    if (!it.str || !it.str.trim()) continue; // 空白だけの部品は離れた文字をつないでしまうので使わない
+    if (!it.str || !it.str.trim()) continue;
     const t = it.transform;
     const deg = Math.round(Math.atan2(t[1], t[0]) * 180 / Math.PI);
-    const rad = deg * Math.PI / 180;
-    const cos = Math.cos(rad), sin = Math.sin(rad);
-    const [vx, vy] = vp.convertToViewportPoint(t[4], t[5]); // 画面座標(左上が原点)
-    out.push({
+    const rad = deg * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+    items.push({
       str: it.str, deg,
-      u: t[4] * cos + t[5] * sin,       // 文字の進む向きの位置
-      v: -t[4] * sin + t[5] * cos,      // 行の位置(大きいほど上)
-      h: Math.hypot(t[2], t[3]) || 1,   // 文字の高さ
-      w: Math.abs(it.width) || 0,       // 文字列の長さ
-      x: Math.round(vx * 10) / 10, y: Math.round(vy * 10) / 10
+      u: t[4] * cos + t[5] * sin, v: -t[4] * sin + t[5] * cos,
+      h: Math.hypot(t[2], t[3]) || 1, w: Math.abs(it.width) || 0
     });
+  }
+  const lines = [];
+  const byDeg = new Map();
+  for (const it of items) {
+    if (!byDeg.has(it.deg)) byDeg.set(it.deg, []);
+    byDeg.get(it.deg).push(it);
+  }
+  for (const list of byDeg.values()) {
+    list.sort((a, b) => (b.v - a.v) || (a.u - b.u));
+    const used = new Array(list.length).fill(false);
+    for (let i = 0; i < list.length; i++) {
+      if (used[i]) continue;
+      const line = [list[i]];
+      used[i] = true;
+      let end = list[i].u + list[i].w;
+      const pick = () => {
+        for (let j = 0; j < list.length; j++) {
+          if (used[j]) continue;
+          const b = list[j];
+          if (Math.abs(b.v - list[i].v) > list[i].h * 0.4 || Math.abs(b.h - list[i].h) > list[i].h * 0.3) continue;
+          if (b.u >= end - list[i].h * 0.2 && b.u - end <= list[i].h * 1.2) return j;
+        }
+        return -1;
+      };
+      let j;
+      while ((j = pick()) >= 0) { used[j] = true; line.push(list[j]); end = list[j].u + list[j].w; }
+      lines.push({ text: norm(line.map(x => x.str).join('')).replace(/\s+/g, ''), h: list[i].h });
+    }
+  }
+  const info = { title: '', floor: '', part: 0, keyParts: 0 };
+  let best = null;
+  for (const l of lines) {
+    if (l.text.length > 40 || /参照|による|とする/.test(l.text)) continue;
+    if (!/(平面|伏|配置|設備)\S*図\(?\d*\)?$/.test(l.text)) continue;
+    if (!best || l.h > best.h) best = l;
+  }
+  const keys = new Set();
+  for (const l of lines) {
+    const m = l.text.match(/^\((\d+)\)$/);
+    if (m) keys.add(+m[1]);
+  }
+  info.keyParts = keys.size ? Math.max(...keys) : 0;
+  if (!best) return info;
+  info.title = best.text;
+  const fm = best.text.match(/^(.*?)階/);
+  info.floor = fm ? fm[1] : '';
+  const pm = best.text.match(/\((\d+)\)$/);
+  if (pm) info.part = parseInt(pm[1], 10);
+  return info;
+}
+
+// 全体図・拡大図・一部を決め、最初に「数える」に印を付けるページを決める
+function judgePages() {
+  for (const pg of pages) {
+    const plan = /(平面|伏)\S*図/.test(pg.title);
+    if (!pg.title) pg.kind = '図面名が読めない';
+    else if (!pg.part) pg.kind = '全体';
+    else if (pages.some(o => o !== pg && !o.part && o.title && o.floor === pg.floor && o.title.replace(/\(\d+\)$/, '') === pg.title.replace(/\(\d+\)$/, ''))) pg.kind = '拡大図(照合用)';
+    else {
+      const have = new Set(pages.filter(o => o.part && o.floor === pg.floor).map(o => o.part));
+      let complete = pg.keyParts > 0;
+      for (let i = 1; i <= pg.keyParts; i++) if (!have.has(i)) complete = false;
+      pg.kind = complete ? '一部(分割はそろっている)' : '一部(範囲が不完全)';
+    }
+    pg.counted = plan && pg.kind !== '拡大図(照合用)';
+  }
+}
+
+// ---------- 図形の線を取り出す ----------
+async function getSegments(pageNo) {
+  const page = await pdf.getPage(pageNo);
+  const vp = page.getViewport({ scale: 1 });
+  const ol = await page.getOperatorList();
+  const O = pdfjsLib.OPS;
+  const mul = (m, n) => [
+    m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1],
+    m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3],
+    m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]
+  ];
+  let ctm = vp.transform.slice();
+  const stack = [], segs = [];
+  let path = [];
+  // 曲線は6本の短い線に分ける
+  const bez = (p0, p1, p2, p3) => {
+    let prev = p0;
+    for (let i = 1; i <= 6; i++) {
+      const t = i / 6, u = 1 - t;
+      const q = [
+        u * u * u * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t * t * t * p3[0],
+        u * u * u * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t * t * t * p3[1]
+      ];
+      path.push([prev, q]);
+      prev = q;
+    }
+  };
+  const PAINT = new Set([O.stroke, O.closeStroke, O.fill, O.eoFill, O.fillStroke, O.eoFillStroke,
+    O.closeFillStroke, O.closeEOFillStroke]);
+  for (let i = 0; i < ol.fnArray.length; i++) {
+    const f = ol.fnArray[i], a = ol.argsArray[i];
+    if (f === O.save) stack.push(ctm);
+    else if (f === O.restore) { if (stack.length) ctm = stack.pop(); }
+    else if (f === O.transform) ctm = mul(ctm, a);
+    else if (f === O.constructPath) {
+      const ops = a[0], c = a[1];
+      const P = (x, y) => [ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5]];
+      let k = 0, cp = null, start = null;
+      for (const op of ops) {
+        if (op === O.moveTo) { cp = P(c[k], c[k + 1]); start = cp; k += 2; }
+        else if (op === O.lineTo) { const n = P(c[k], c[k + 1]); if (cp) path.push([cp, n]); cp = n; k += 2; }
+        else if (op === O.curveTo) { const n = P(c[k + 4], c[k + 5]); if (cp) bez(cp, P(c[k], c[k + 1]), P(c[k + 2], c[k + 3]), n); cp = n; k += 6; }
+        else if (op === O.curveTo2) { const n = P(c[k + 2], c[k + 3]); if (cp) bez(cp, cp, P(c[k], c[k + 1]), n); cp = n; k += 4; }
+        else if (op === O.curveTo3) { const n = P(c[k + 2], c[k + 3]); if (cp) bez(cp, P(c[k], c[k + 1]), n, n); cp = n; k += 4; }
+        else if (op === O.closePath) { if (cp && start) path.push([cp, start]); cp = start; }
+        else if (op === O.rectangle) {
+          const x = c[k], y = c[k + 1], w = c[k + 2], h = c[k + 3];
+          const q = [P(x, y), P(x + w, y), P(x + w, y + h), P(x, y + h)];
+          for (let j = 0; j < 4; j++) path.push([q[j], q[(j + 1) % 4]]);
+          k += 4;
+        }
+      }
+    } else if (PAINT.has(f)) {
+      for (const s of path) {
+        const len = Math.hypot(s[1][0] - s[0][0], s[1][1] - s[0][1]);
+        if (len > 1e-3) segs.push({ x1: s[0][0], y1: s[0][1], x2: s[1][0], y2: s[1][1], len });
+      }
+      path = [];
+    } else if (f === O.endPath) path = [];
+  }
+  return segs;
+}
+
+// 線を升目に分けて、近くの線をすぐ探せるようにする
+function buildIndex(segs) {
+  const C = 1;
+  const grid = new Map();
+  const put = (k, i) => { let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(i); };
+  segs.forEach((s, i) => {
+    const x0 = Math.floor(Math.min(s.x1, s.x2) / C), x1 = Math.floor(Math.max(s.x1, s.x2) / C);
+    const y0 = Math.floor(Math.min(s.y1, s.y2) / C), y1 = Math.floor(Math.max(s.y1, s.y2) / C);
+    const many = (x1 - x0 + 1) * (y1 - y0 + 1) > 100;
+    for (let gx = x0; gx <= x1; gx++) for (let gy = y0; gy <= y1; gy++) {
+      if (many && distSeg((gx + .5) * C, (gy + .5) * C, s) > C) continue; // 長い斜めの線は線の近くの升目だけ
+      put(gx + ',' + gy, i);
+    }
+  });
+  const byLen = segs.map((_, i) => i).sort((a, b) => segs[a].len - segs[b].len);
+  return { segs, grid, C, byLen };
+}
+
+async function ensureIndex(p) {
+  const pg = pages[p - 1];
+  if (!pg.idx) pg.idx = buildIndex(await getSegments(p));
+  return pg.idx;
+}
+
+function distSeg(px, py, s) {
+  const dx = s.x2 - s.x1, dy = s.y2 - s.y1;
+  const L2 = dx * dx + dy * dy;
+  let t = L2 ? ((px - s.x1) * dx + (py - s.y1) * dy) / L2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (s.x1 + t * dx), py - (s.y1 + t * dy));
+}
+
+function near(idx, x, y, tol) {
+  const gx = Math.floor(x / idx.C), gy = Math.floor(y / idx.C);
+  for (let i = gx - 1; i <= gx + 1; i++) for (let j = gy - 1; j <= gy + 1; j++) {
+    const l = idx.grid.get(i + ',' + j);
+    if (!l) continue;
+    for (const k of l) if (distSeg(x, y, idx.segs[k]) <= tol) return true;
+  }
+  return false;
+}
+
+function segsInBox(idx, x0, y0, x1, y1) {
+  const seen = new Set(), out = [];
+  for (let gx = Math.floor(x0 / idx.C); gx <= Math.floor(x1 / idx.C); gx++) {
+    for (let gy = Math.floor(y0 / idx.C); gy <= Math.floor(y1 / idx.C); gy++) {
+      for (const k of idx.grid.get(gx + ',' + gy) || []) {
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push(idx.segs[k]);
+      }
+    }
   }
   return out;
 }
 
-// 近い文字をかたまりにまとめ、かたまりの中を読む順に並べて、基準の文字と関連する文字を探す
-function findMatches(all, cfg) {
-  const bases = [], rels = [];
-  const groups = new Map();
-  for (const it of all) {
-    if (!groups.has(it.deg)) groups.set(it.deg, []);
-    groups.get(it.deg).push(it);
-  }
-  let blockId = 0;
-  for (const items of groups.values()) {
-    // 同じ行で隣り合う/すぐ上下の行で横位置が重なる文字を1つのかたまりにする
-    items.sort((a, b) => b.v - a.v);
-    const parent = items.map((_, i) => i);
-    const find = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
-    for (let i = 0; i < items.length; i++) {
-      const a = items[i];
-      for (let j = i + 1; j < items.length; j++) {
-        const b = items[j];
-        const dv = a.v - b.v;
-        const h = Math.max(a.h, b.h);
-        if (dv > h * 1.8) break;
-        const gap = Math.max(a.u, b.u) - Math.min(a.u + a.w, b.u + b.w);
-        const sameLine = dv <= h * 0.5;
-        if ((sameLine && gap <= h) || (!sameLine && gap <= 0)) parent[find(i)] = find(j);
-      }
-    }
-    const blocks = new Map();
-    items.forEach((it, i) => {
-      const r = find(i);
-      if (!blocks.has(r)) blocks.set(r, []);
-      blocks.get(r).push(it);
-    });
-
-    for (const block of blocks.values()) {
-      blockId++;
-      // 上から下、行の中は左から右につなぐ。どの文字がどの部品から来たかを覚えておく
-      const lines = [];
-      let cur = null;
-      for (const it of block) {
-        if (!cur || cur.top - it.v > it.h * 0.5) { cur = { top: it.v, items: [] }; lines.push(cur); }
-        cur.items.push(it);
-      }
-      let text = '';
-      const owner = [];
-      for (const line of lines) {
-        line.items.sort((a, b) => a.u - b.u);
-        for (const it of line.items) {
-          for (let i = 0; i < it.str.length; i++) owner.push(it);
-          text += it.str + ' ';
-          owner.push(it);
-        }
-        owner.push(null);
-        text += '\n';
-      }
-      const scan = (re, list) => {
-        re.lastIndex = 0;
-        let m;
-        while ((m = re.exec(text)) !== null) {
-          if (m[0] === '') { re.lastIndex++; continue; }
-          const it = owner[m.index] || owner.find(o => o);
-          list.push({ text: m[0].trim(), x: it.x, y: it.y, block: blockId, pos: m.index, mate: null });
-        }
-      };
-      scan(cfg.baseRe, bases);
-      scan(cfg.relRe, rels);
+function samplePts(segs, step) {
+  const pts = [];
+  for (const s of segs) {
+    const n = Math.max(1, Math.ceil(s.len / step));
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      pts.push([s.x1 + (s.x2 - s.x1) * t, s.y1 + (s.y2 - s.y1) * t]);
     }
   }
-  return { bases, rels };
+  return pts;
 }
 
-// 基準の文字と関連する文字を1対1で結び付ける
-function pair(bases, rels, maxDist) {
-  // 1) 同じかたまりの中で数が同じなら、出現順で結び付ける
-  const byBlock = new Map();
-  const put = (o, k) => {
-    if (!byBlock.has(o.block)) byBlock.set(o.block, { b: [], r: [] });
-    byBlock.get(o.block)[k].push(o);
+// ---------- 見本を作る ----------
+// 囲んだ四角の中に全部入っている線を見本にする。
+// 記号の本体(いちばん長くつながった線)の外にある、離れた線(壁の破線など)は外す
+function makeTemplate(idx, bx0, by0, bx1, by1) {
+  const ins = (x, y) => x >= bx0 && x <= bx1 && y >= by0 && y <= by1;
+  const full = segsInBox(idx, bx0, by0, bx1, by1).filter(s => ins(s.x1, s.y1) && ins(s.x2, s.y2));
+  if (!full.length || full.length > 1500) return null;
+  const n = full.length, par = full.map((_, i) => i);
+  const fd = i => { while (par[i] !== i) i = par[i] = par[par[i]]; return i; };
+  const tol = Math.max(0.05, Math.max(bx1 - bx0, by1 - by0) * 0.02);
+  const touch = (a, b) => distSeg(a.x1, a.y1, b) <= tol || distSeg(a.x2, a.y2, b) <= tol ||
+    distSeg(b.x1, b.y1, a) <= tol || distSeg(b.x2, b.y2, a) <= tol;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (touch(full[i], full[j])) par[fd(i)] = fd(j);
+  const comps = new Map();
+  full.forEach((s, i) => {
+    const r = fd(i);
+    if (!comps.has(r)) comps.set(r, { segs: [], len: 0, b: [1e9, 1e9, -1e9, -1e9] });
+    const c = comps.get(r);
+    c.segs.push(s);
+    c.len += s.len;
+    c.b = [Math.min(c.b[0], s.x1, s.x2), Math.min(c.b[1], s.y1, s.y2), Math.max(c.b[2], s.x1, s.x2), Math.max(c.b[3], s.y1, s.y2)];
+  });
+  const list = [...comps.values()].sort((a, b) => b.len - a.len);
+  const m = list[0].b;
+  const keep = list.filter(c => c === list[0] ||
+    (c.b[0] >= m[0] - tol && c.b[1] >= m[1] - tol && c.b[2] <= m[2] + tol && c.b[3] <= m[3] + tol));
+  const segs = keep.flatMap(c => c.segs);
+  const cx = (m[0] + m[2]) / 2, cy = (m[1] + m[3]) / 2;
+  return {
+    segs: segs.map(s => ({ x1: s.x1 - cx, y1: s.y1 - cy, x2: s.x2 - cx, y2: s.y2 - cy, len: s.len })),
+    cx, cy, hw: Math.max((m[2] - m[0]) / 2, 0.05), hh: Math.max((m[3] - m[1]) / 2, 0.05)
   };
-  bases.forEach(o => put(o, 'b'));
-  rels.forEach(o => put(o, 'r'));
-  for (const g of byBlock.values()) {
-    if (!g.b.length || g.b.length !== g.r.length) continue;
-    g.b.sort((a, b) => a.pos - b.pos);
-    g.r.sort((a, b) => a.pos - b.pos);
-    g.b.forEach((b, i) => {
-      const r = g.r[i];
-      if (Math.hypot(b.x - r.x, b.y - r.y) > maxDist) return;
-      b.mate = r; r.mate = b;
-    });
+}
+
+// ---------- 同じ形の記号を探す ----------
+// 見本の線の1本を「目印」にして、同じ長さの線の位置・向きに見本を重ね、
+// (1) 見本の線がほぼ全部ページにあるか (2) その場所の線がほぼ全部見本にあるか を確かめる
+function findSymbols(idx, tpl) {
+  const size = Math.max(tpl.hw, tpl.hh, 0.3);
+  const tol = Math.max(0.12, size * 0.05);
+  const step = Math.max(0.08, size / 15);
+  const lenTol = Math.max(0.06, size * 0.03);
+  const lo = L => {
+    let a = 0, b = idx.byLen.length;
+    while (a < b) { const m = (a + b) >> 1; if (idx.segs[idx.byLen[m]].len < L) a = m + 1; else b = m; }
+    return a;
+  };
+  const cands = tpl.segs.filter(s => s.len > size * 0.15)
+    .map(s => ({ s, n: lo(s.len + lenTol) - lo(s.len - lenTol) }))
+    .sort((a, b) => a.n / a.s.len - b.n / b.s.len);
+  if (!cands.length) return [];
+  const anchors = [];
+  for (const c of cands) {
+    if (anchors.length >= 3) break;
+    if (anchors.length && anchors.reduce((t, a) => t + a.n, 0) + c.n > 3000) break;
+    anchors.push(c);
   }
-  // 2) 残ったものは、近い組から順に結び付ける
-  const cand = [];
-  for (const b of bases) {
-    if (b.mate) continue;
-    for (const r of rels) {
-      if (r.mate) continue;
-      const d = Math.hypot(b.x - r.x, b.y - r.y);
-      if (d <= maxDist) cand.push([d, b, r]);
+  const tpts = samplePts(tpl.segs, step);
+  const quick = [];
+  const qk = Math.max(1, Math.floor(tpts.length / 10));
+  for (let i = 0; i < tpts.length; i += qk) quick.push(tpts[i]);
+  const D = size * 1.2;
+  const hw = tpl.hw + tol, hh = tpl.hh + tol, R = Math.hypot(hw, hh);
+  const res = [];
+  for (const { s: A } of anchors) {
+    const angA = Math.atan2(A.y2 - A.y1, A.x2 - A.x1);
+    const i1 = lo(A.len + lenTol);
+    for (let ii = lo(A.len - lenTol); ii < i1; ii++) {
+      const c = idx.segs[idx.byLen[ii]];
+      for (const dir of [0, 1]) {
+        const ax = dir ? c.x2 : c.x1, ay = dir ? c.y2 : c.y1, bx = dir ? c.x1 : c.x2, by = dir ? c.y1 : c.y2;
+        let th = Math.atan2(by - ay, bx - ax) - angA;
+        const q = Math.round(th / (Math.PI / 2)) * (Math.PI / 2);
+        if (Math.abs(th - q) < 0.035) th = q;
+        const co = Math.cos(th), si = Math.sin(th);
+        const tx = ax - (co * A.x1 - si * A.y1), ty = ay - (si * A.x1 + co * A.y1);
+        if (res.some(m => Math.hypot(m.x - tx, m.y - ty) < D)) continue;
+        const at = p => [tx + co * p[0] - si * p[1], ty + si * p[0] + co * p[1]];
+        let qm = 0;
+        for (const p of quick) { const [x, y] = at(p); if (!near(idx, x, y, tol)) qm++; }
+        if (qm > Math.max(1, quick.length * 0.15)) continue;
+        let miss = 0, ok = true;
+        const maxMiss = tpts.length * 0.1;
+        for (const p of tpts) {
+          const [x, y] = at(p);
+          if (!near(idx, x, y, tol) && ++miss > maxMiss) { ok = false; break; }
+        }
+        if (!ok) continue;
+        const loc = [];
+        for (const s of segsInBox(idx, tx - R, ty - R, tx + R, ty + R)) {
+          const u1 = co * (s.x1 - tx) + si * (s.y1 - ty), v1 = -si * (s.x1 - tx) + co * (s.y1 - ty);
+          const u2 = co * (s.x2 - tx) + si * (s.y2 - ty), v2 = -si * (s.x2 - tx) + co * (s.y2 - ty);
+          if (Math.abs(u1) <= hw && Math.abs(u2) <= hw && Math.abs(v1) <= hh && Math.abs(v2) <= hh) {
+            loc.push({ x1: u1, y1: v1, x2: u2, y2: v2, len: s.len });
+          }
+        }
+        const ip = samplePts(loc, step);
+        let cov = 0;
+        for (const p of ip) if (tpl.segs.some(s => distSeg(p[0], p[1], s) <= tol)) cov++;
+        if (ip.length && cov / ip.length < 0.88) continue;
+        res.push({ x: tx, y: ty, th });
+      }
     }
   }
-  cand.sort((a, b) => a[0] - b[0]);
-  for (const [, b, r] of cand) {
-    if (b.mate || r.mate) continue;
-    b.mate = r; r.mate = b;
+  return res;
+}
+
+// 種類ごとに探して、同じ場所に2つの種類が重なったら、線の多い(細かい)見本のほうを残す
+async function searchType(t, pageList) {
+  for (const p of pageList) {
+    setMsg(`「${t.name}」を探しています… ${p}ページ`);
+    await tick();
+    const idx = await ensureIndex(p);
+    found[p][t.id] = findSymbols(idx, t.tpl).map(m => ({ ...m, state: 'auto' }));
+  }
+  resolveOverlaps(pageList);
+}
+
+function tplWeight(t) { return t.tpl.segs.reduce((s, x) => s + x.len, 0); }
+
+function resolveOverlaps(pageList) {
+  for (const p of pageList) {
+    const all = [];
+    for (const t of types) for (const m of found[p][t.id] || []) { m.hidden = false; all.push({ m, t }); }
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+      const a = all[i], b = all[j];
+      if (a.t === b.t) continue;
+      const D = Math.min(Math.max(a.t.tpl.hw, a.t.tpl.hh), Math.max(b.t.tpl.hw, b.t.tpl.hh));
+      if (Math.hypot(a.m.x - b.m.x, a.m.y - b.m.y) > D) continue;
+      if (tplWeight(a.t) >= tplWeight(b.t)) b.m.hidden = true; else a.m.hidden = true;
+    }
   }
 }
 
-// 表題部の図面名を読む(「…階…図」「…伏…図」で、いちばん大きな文字のもの)
-function readTitle(items, p) {
+// ---------- 表示 ----------
+const pc = $('pc'), ov = $('ov'), viewer = $('viewer'), stage = $('stage');
+let scale = 1;
+let renderTask = null;
+let region = [0, 0, 0, 0]; // 描いている範囲(画面のpx):左, 上, 幅, 高さ
+
+// ページ全体の大きさの台を作り、見えているところだけを描く(大きく拡大しても描けるように)
+async function showPage(p) {
+  cur = p;
+  $('pageSel').value = p;
+  const page = await pdf.getPage(p);
+  const vp1 = page.getViewport({ scale: 1 });
+  const fit = Math.max(0.05, (viewer.clientWidth - 2) / vp1.width);
+  scale = fit * zoom;
+  stage.style.width = Math.ceil(vp1.width * scale) + 'px';
+  stage.style.height = Math.ceil(vp1.height * scale) + 'px';
+  await renderRegion();
+}
+
+async function renderRegion() {
+  const page = await pdf.getPage(cur);
+  const vp1 = page.getViewport({ scale: 1 });
+  const W = vp1.width * scale, H = vp1.height * scale;
+  const vw = viewer.clientWidth, vh = viewer.clientHeight;
+  const left = Math.max(0, Math.floor(viewer.scrollLeft - vw / 2));
+  const top = Math.max(0, Math.floor(viewer.scrollTop - vh / 2));
+  const w = Math.ceil(Math.min(W - left, vw * 2)), h = Math.ceil(Math.min(H - top, vh * 2));
+  region = [left, top, w, h];
+  const d = dpr();
+  for (const c of [pc, ov]) {
+    c.width = Math.max(1, Math.floor(w * d));
+    c.height = Math.max(1, Math.floor(h * d));
+    c.style.width = w + 'px';
+    c.style.height = h + 'px';
+    c.style.left = left + 'px';
+    c.style.top = top + 'px';
+  }
+  if (renderTask) { try { renderTask.cancel(); } catch (e) {} }
+  const ctx = pc.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, pc.width, pc.height);
+  const vp = page.getViewport({ scale: scale * d, offsetX: -left * d, offsetY: -top * d });
+  renderTask = page.render({ canvasContext: ctx, viewport: vp });
+  drawOverlay();
+  try { await renderTask.promise; } catch (e) { return; }
+}
+
+let scrollTimer = null;
+viewer.addEventListener('scroll', () => {
+  if (!pdf) return;
+  const [l, t, w, h] = region;
+  const inside = viewer.scrollLeft >= l && viewer.scrollTop >= t &&
+    viewer.scrollLeft + viewer.clientWidth <= l + w + 1 && viewer.scrollTop + viewer.clientHeight <= t + h + 1;
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(renderRegion, inside ? 250 : 60);
+});
+
+function dpr() { return Math.min(window.devicePixelRatio || 1, 2); }
+
+function drawOverlay(box) {
+  const g = ov.getContext('2d');
+  const k = scale * dpr();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, ov.width, ov.height);
+  g.setTransform(k, 0, 0, k, -region[0] * dpr(), -region[1] * dpr());
+  const lw = 2 / scale;
+  for (const t of types) {
+    const ms = (found[cur] || {})[t.id] || [];
+    for (const m of ms) {
+      if (m.hidden) continue;
+      g.save();
+      g.translate(m.x, m.y);
+      // 90°ごとの向きなら記号に合わせて回した四角、それ以外(丸い記号など)は丸で囲む
+      const q = Math.round(m.th / (Math.PI / 2)) * (Math.PI / 2);
+      const square = Math.abs(m.th - q) < 1e-6;
+      if (square) g.rotate(m.th);
+      const w = t.tpl.hw + 0.6, h = t.tpl.hh + 0.6, r = Math.max(w, h);
+      const shape = () => {
+        g.beginPath();
+        if (square) g.rect(-w, -h, 2 * w, 2 * h); else g.arc(0, 0, r, 0, Math.PI * 2);
+        g.stroke();
+      };
+      g.lineWidth = lw;
+      if (m.state === 'excluded') {
+        g.strokeStyle = '#888';
+        g.setLineDash([4 / scale, 3 / scale]);
+        shape();
+        const c = square ? 1 : 0.7;
+        g.beginPath(); g.moveTo(-w * c, -h * c); g.lineTo(w * c, h * c); g.moveTo(w * c, -h * c); g.lineTo(-w * c, h * c); g.stroke();
+      } else {
+        g.strokeStyle = t.color;
+        shape();
+      }
+      g.restore();
+    }
+  }
+  for (const a of added[cur] || []) {
+    const t = types.find(x => x.id === a.typeId);
+    if (!t) continue;
+    const r = Math.max(t.tpl.hw, t.tpl.hh) + 0.8;
+    g.lineWidth = lw * 1.5;
+    g.strokeStyle = t.color;
+    g.setLineDash([]);
+    g.beginPath(); g.arc(a.x, a.y, r, 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.moveTo(a.x - r * .5, a.y); g.lineTo(a.x + r * .5, a.y); g.moveTo(a.x, a.y - r * .5); g.lineTo(a.x, a.y + r * .5); g.stroke();
+  }
+  if (box) {
+    g.lineWidth = lw;
+    g.strokeStyle = '#1565c0';
+    g.setLineDash([4 / scale, 3 / scale]);
+    g.strokeRect(box[0], box[1], box[2] - box[0], box[3] - box[1]);
+    g.setLineDash([]);
+  }
+  if (pending && pending.page === cur) {
+    g.lineWidth = 3 / scale;
+    g.strokeStyle = '#ff1744';
+    g.beginPath();
+    for (const s of pending.tpl.segs) {
+      g.moveTo(s.x1 + pending.tpl.cx, s.y1 + pending.tpl.cy);
+      g.lineTo(s.x2 + pending.tpl.cx, s.y2 + pending.tpl.cy);
+    }
+    g.stroke();
+  }
+}
+
+// 画面上の位置を図面の座標にする
+function toPdf(e) {
+  const r = stage.getBoundingClientRect();
+  return [(e.clientX - r.left) / scale, (e.clientY - r.top) / scale];
+}
+
+// ---------- 見本を囲む ----------
+let dragStart = null;
+ov.addEventListener('pointerdown', e => {
+  if (mode !== 'sample' || busy || !pdf) return;
+  dragStart = toPdf(e);
+  ov.setPointerCapture(e.pointerId);
+});
+ov.addEventListener('pointermove', e => {
+  if (!dragStart) return;
+  const p = toPdf(e);
+  drawOverlay([Math.min(dragStart[0], p[0]), Math.min(dragStart[1], p[1]), Math.max(dragStart[0], p[0]), Math.max(dragStart[1], p[1])]);
+});
+ov.addEventListener('pointerup', async e => {
+  if (!dragStart) return;
+  const p = toPdf(e);
+  const box = [Math.min(dragStart[0], p[0]), Math.min(dragStart[1], p[1]), Math.max(dragStart[0], p[0]), Math.max(dragStart[1], p[1])];
+  dragStart = null;
+  if (box[2] - box[0] < 0.5 || box[3] - box[1] < 0.5) { drawOverlay(); return; }
+  const idx = await ensureIndex(cur);
+  const tpl = makeTemplate(idx, ...box);
+  if (!tpl) {
+    pending = null;
+    $('samplePanel').classList.add('hidden');
+    drawOverlay();
+    setMsg('囲んだ中に記号の線が見つかりませんでした。記号の外側をひと回り大きく囲んでください(拡大すると囲みやすくなります)。', 'err');
+    return;
+  }
+  pending = { tpl, page: cur };
+  $('sampleInfo').textContent = `赤い線を見本にします(${tpl.segs.length}本の線)。記号の形になっていなければ「やり直す」で囲み直してください。`;
+  $('sampleName').value = '記号' + (types.length + 1);
+  $('samplePanel').classList.remove('hidden');
+  drawOverlay();
+  setMsg('');
+});
+ov.addEventListener('pointercancel', () => { dragStart = null; drawOverlay(); });
+
+$('sampleCancel').addEventListener('click', () => {
+  pending = null;
+  $('samplePanel').classList.add('hidden');
+  drawOverlay();
+});
+
+$('sampleOk').addEventListener('click', async () => {
+  if (!pending || busy) return;
+  busy = true;
+  const t = {
+    id: ++typeSeq,
+    name: $('sampleName').value.trim() || ('記号' + typeSeq),
+    color: COLORS[(typeSeq - 1) % COLORS.length],
+    tpl: pending.tpl, src: pending.page
+  };
+  types.push(t);
+  selType = t.id;
+  pending = null;
+  $('samplePanel').classList.add('hidden');
+  try {
+    await searchType(t, pages.filter(pg => pg.counted || pg.page === cur).map(pg => pg.page));
+    const n = countOf(t.id).total;
+    setMsg(`「${t.name}」を ${n} 個見つけました。「確認・直す」で枠を見て、違うものはタップで外し、漏れはタップで足してください。`, 'ok');
+  } catch (err) {
+    console.error(err);
+    setMsg('探している途中でエラーになりました: ' + (err && err.message ? err.message : err), 'err');
+  }
+  busy = false;
+  refreshAll();
+  drawOverlay();
+});
+
+// ---------- 確認・直す ----------
+ov.addEventListener('click', e => {
+  if (mode !== 'check' || busy || !pdf) return;
+  const [x, y] = toPdf(e);
+  // 足した印をタップしたら消す
+  const ad = added[cur];
+  for (let i = 0; i < ad.length; i++) {
+    const t = types.find(t => t.id === ad[i].typeId);
+    if (t && Math.hypot(ad[i].x - x, ad[i].y - y) <= Math.max(t.tpl.hw, t.tpl.hh) + 1) {
+      ad.splice(i, 1);
+      refreshAll(); drawOverlay();
+      return;
+    }
+  }
+  // 見つけた枠をタップしたら、外す/戻す
   let best = null;
-  for (const it of items) {
-    const s = norm(it.str).trim();
-    if (s.length > 40 || /FL/.test(s)) continue;
-    if (!/(階|伏)/.test(s) || !/図\s*([(]\s*\d+\s*[)])?$/.test(s)) continue;
-    if (!best || it.h > best.h) best = it;
+  for (const t of types) {
+    for (const m of found[cur][t.id] || []) {
+      if (m.hidden) continue;
+      const d = Math.hypot(m.x - x, m.y - y);
+      if (d <= Math.max(t.tpl.hw, t.tpl.hh) + 1 && (!best || d < best.d)) best = { m, d };
+    }
   }
-  const info = { page: p, title: '', floor: '', part: 0, keyParts: 0 };
-  if (!best) return info;
-  let title = norm(best.str).trim();
-  const bld = items.find(it => it !== best && /^\S{1,4}棟$/.test(norm(it.str).trim()) &&
-    Math.hypot(it.x - best.x, it.y - best.y) < 60);
-  if (bld) title = norm(bld.str).trim() + ' ' + title;
-  info.title = title;
-  const name = norm(best.str).trim();
-  const fm = name.match(/^(.*?)階?伏/) || name.match(/^(.*?)階/);
-  info.floor = fm ? fm[1].replace(/\s+/g, '') : '';
-  const pm = name.match(/[(]\s*(\d+)\s*[)]\s*$/);
-  if (pm) info.part = parseInt(pm[1], 10);
-  // キープランにある (1)(2)… の数(分割の数)
-  const keys = new Set();
-  for (const it of items) {
-    const m = norm(it.str).trim().match(/^[(]\s*(\d+)\s*[)]$/);
-    if (m) keys.add(+m[1]);
+  if (best) {
+    best.m.state = best.m.state === 'excluded' ? 'auto' : 'excluded';
+    refreshAll(); drawOverlay();
+    return;
   }
-  info.keyParts = keys.size ? Math.max(...keys) : 0;
-  return info;
+  // 何もない所をタップしたら、選んでいる種類を足す
+  const t = types.find(t => t.id === selType);
+  if (!t) { setMsg('足す記号の種類を下の一覧で選んでください。', 'err'); return; }
+  ad.push({ x, y, typeId: t.id });
+  refreshAll(); drawOverlay();
+});
+
+function setMode(m) {
+  mode = m;
+  $('modeSample').classList.toggle('on', m === 'sample');
+  $('modeCheck').classList.toggle('on', m === 'check');
+  ov.classList.toggle('drawing', m === 'sample');
+  $('modeHint').textContent = m === 'sample'
+    ? '見本を囲む:図面の中の記号を1つ、指(マウス)でなぞって四角で囲みます。図面を動かすときは「確認・直す」に切り替えてください。'
+    : '確認・直す:枠をタップすると外します(灰色の×)。もう一度タップで戻ります。枠のない所をタップすると、下で選んでいる種類を足します(丸に＋)。足した印をタップすると消えます。';
 }
+$('modeSample').addEventListener('click', () => setMode('sample'));
+$('modeCheck').addEventListener('click', () => setMode('check'));
 
-// 全体図・拡大図・一部を決め、合計に入れるページを決める
-function judgePages() {
-  for (const pg of pages) {
-    pg.counted = true;
-    if (!pg.title) { pg.kind = '図面名が読めない'; continue; }
-    if (!pg.part) { pg.kind = '全体'; continue; }
-    const whole = pages.some(o => o !== pg && !o.part && o.title && o.floor === pg.floor);
-    if (whole) { pg.kind = '拡大図(照合用)'; pg.counted = false; continue; }
-    // 全体図が無いとき:同じ階の (1)(2)… がそろっているか
-    const have = new Set(pages.filter(o => o.part && o.floor === pg.floor).map(o => o.part));
-    let complete = pg.keyParts > 0;
-    for (let i = 1; i <= pg.keyParts; i++) if (!have.has(i)) complete = false;
-    pg.kind = complete ? '一部(分割はそろっている)' : '一部(範囲が不完全)';
-  }
+$('pageSel').addEventListener('change', () => goPage(+$('pageSel').value));
+$('prev').addEventListener('click', () => goPage(cur - 1));
+$('next').addEventListener('click', () => goPage(cur + 1));
+async function goPage(p) {
+  if (!pdf || p < 1 || p > pages.length) return;
+  pending = null;
+  $('samplePanel').classList.add('hidden');
+  await showPage(p);
 }
-
-const countedPages = () => pages.filter(pg => pg.counted).map(pg => pg.page);
-const multi = () => pages.length > 1;
-const pageHeaders = () => multi() ? pages.map(pg => pg.page + 'ページ' + (pg.counted ? '' : '(照合用)')) : [];
-
-// 合計(合計に入れるページだけ)と、ページごとの数
-function countsOf(list) {
-  const cp = countedPages();
-  const row = [list.filter(n => cp.includes(n.page)).length];
-  if (multi()) for (const pg of pages) row.push(list.filter(n => n.page === pg.page).length);
-  return row;
+function zoomBy(f) {
+  if (!pdf) return;
+  const cx = (viewer.scrollLeft + viewer.clientWidth / 2) / scale;
+  const cy = (viewer.scrollTop + viewer.clientHeight / 2) / scale;
+  zoom = Math.max(1, Math.min(zoom * f, 64));
+  const page = pages[cur - 1];
+  const fit = Math.max(0.05, (viewer.clientWidth - 2) / page.w);
+  scale = fit * zoom;
+  stage.style.width = Math.ceil(page.w * scale) + 'px';
+  stage.style.height = Math.ceil(page.h * scale) + 'px';
+  viewer.scrollLeft = cx * scale - viewer.clientWidth / 2;
+  viewer.scrollTop = cy * scale - viewer.clientHeight / 2;
+  renderRegion();
 }
+$('zoomIn').addEventListener('click', () => zoomBy(2));
+$('zoomOut').addEventListener('click', () => zoomBy(0.5));
+$('zoomFit').addEventListener('click', () => { zoom = 1; if (pdf) showPage(cur); });
 
-const located = () => notes.filter(n => n.state !== '切れた注記'); // 箇所として数えるもの
-
-function itemSort(a, b) {
-  if (a === '不明') return 1;
-  if (b === '不明') return -1;
-  const na = parseFloat(a), nb = parseFloat(b);
-  if (!isNaN(na) && !isNaN(nb) && na !== nb) return na - nb;
-  return a < b ? -1 : a > b ? 1 : 0;
+// ---------- 数える ----------
+function countPage(p, typeId) {
+  const ms = ((found[p] || {})[typeId] || []).filter(m => !m.hidden);
+  const auto = ms.length;
+  const excl = ms.filter(m => m.state === 'excluded').length;
+  const add = (added[p] || []).filter(a => a.typeId === typeId).length;
+  return { auto, excl, add, n: auto - excl + add };
 }
-
-function groupBy(list, keyFn) {
+function countOf(typeId) {
+  const per = pages.map(pg => countPage(pg.page, typeId).n);
+  const total = pages.filter(pg => pg.counted).reduce((s, pg) => s + per[pg.page - 1], 0);
+  return { total, per };
+}
+// 同じ名前の見本は1つの種類として数える(形の少し違う同じ記号を、見本を足して拾うため)
+function groups() {
   const map = new Map();
-  for (const n of list) {
-    const k = keyFn(n);
-    if (!map.has(k)) map.set(k, []);
-    map.get(k).push(n);
+  for (const t of types) {
+    if (!map.has(t.name)) map.set(t.name, { name: t.name, color: t.color, ids: [] });
+    map.get(t.name).ids.push(t.id);
   }
-  return map;
+  return [...map.values()];
 }
-
-function byItem() {
-  const map = groupBy(located(), n => n.item);
-  if (!map.has('不明')) map.set('不明', []); // 不明は0件でも出す
-  return [...map.entries()].sort((a, b) => itemSort(a[0], b[0]))
-    .map(([item, list]) => ({ item, counts: countsOf(list) }));
+function countGroupPage(p, gr) {
+  const r = { auto: 0, excl: 0, add: 0, n: 0, done: true };
+  for (const id of gr.ids) {
+    if (!found[p][id]) r.done = false;
+    const c = countPage(p, id);
+    r.auto += c.auto; r.excl += c.excl; r.add += c.add; r.n += c.n;
+  }
+  return r;
 }
-
-function byItemBase() {
-  const map = groupBy(located(), n => n.item + '\t' + n.base);
-  return [...map.entries()].map(([k, list]) => {
-    const [item, base] = k.split('\t');
-    return { item, base, counts: countsOf(list) };
-  }).sort((a, b) => itemSort(a.item, b.item) || itemSort(a.base.replace(/^\D+/, ''), b.base.replace(/^\D+/, '')));
+function countGroup(gr) {
+  const per = pages.map(pg => countGroupPage(pg.page, gr).n);
+  const total = pages.filter(pg => pg.counted).reduce((s, pg) => s + per[pg.page - 1], 0);
+  return { total, per };
 }
+const multi = () => pages.length > 1;
+const countedPages = () => pages.filter(pg => pg.counted);
 
 function warnings() {
   const w = [];
-  const cp = countedPages();
-  const unknown = pages.filter(pg => pg.counted).reduce((s, pg) => s + pg.unknown, 0);
-  const cut = pages.reduce((s, pg) => s + pg.cut, 0);
-  for (const pg of pages) {
+  for (const pg of countedPages()) {
     if (pg.kind === '一部(範囲が不完全)') w.push(`${pg.page}ページ「${pg.title}」は図面の一部だけです。範囲が不完全なので、この数は全体の数ではありません。`);
-    if (pg.kind === '拡大図(照合用)') w.push(`${pg.page}ページ「${pg.title}」は拡大図なので合計に入れていません(照合用)。`);
     if (pg.kind === '図面名が読めない') w.push(`${pg.page}ページは図面名が読めず、全体図か一部か判定できません。`);
   }
-  if (unknown) w.push(`${cfg.relName}が結び付かなかった注記(不明)が ${unknown} 件あります。`);
-  if (cut) w.push(`${cfg.baseName}の無い注記(切れた注記)が ${cut} 件あります。箇所数には入れていません。`);
-  if (!cp.length) w.push('合計に入れるページがありません。');
+  for (const pg of pages) {
+    if (pg.kind === '拡大図(照合用)') w.push(`${pg.page}ページ「${pg.title}」は拡大図なので数えていません(照合用)。`);
+  }
+  if (!countedPages().length) w.push('「数える」に印のあるページがありません。');
+  if (types.length) w.push('見つけた数は線の形から探した結果です。凡例の記号や、形の似た別の記号を拾っていることがあるので、「確認・直す」で必ず目で確かめてください。');
   return w;
 }
 
-function addRow(parent, cells, cls, cellTag) {
+function addRow(parent, cells, cls, tag) {
   const tr = document.createElement('tr');
   if (cls) tr.className = cls;
-  cells.forEach((v, i) => {
-    const td = document.createElement(cellTag || 'td');
-    if (typeof v === 'number') td.className = 'num';
-    td.textContent = v;
+  for (const v of cells) {
+    const td = document.createElement(tag || 'td');
+    if (v instanceof Node) td.appendChild(v);
+    else {
+      td.textContent = v;
+      if (typeof v === 'number') td.className = 'num';
+    }
     tr.appendChild(td);
-  });
-  parent.appendChild(tr);
-}
-
-function pageRows() {
-  return pages.map(pg => [pg.page, pg.title || '(読めない)', pg.kind, pg.counted ? '入れる' : '入れない',
-    pg.base, pg.fixed, pg.unknown, pg.cut]);
-}
-const pageHeader = () => ['ページ', '図面名', '判定', '合計に', '箇所数', '決まった数', '不明', '切れた注記'];
-
-function showResult() {
-  for (const id of ['warns', 'sumHead', 'sumBody', 'pageHead', 'pageBody']) $(id).textContent = '';
-  if (!notes.length) {
-    setMsg('注記が見つかりませんでした。画像だけのPDF(スキャンしたもの等)か、設定の正規表現が図面と合っていない可能性があります。', 'err');
-    return;
   }
+  parent.appendChild(tr);
+  return tr;
+}
+
+function chip(color) {
+  const s = document.createElement('span');
+  s.className = 'chip';
+  s.style.background = color;
+  return s;
+}
+
+function refreshAll() {
+  // 種類の一覧
+  const ul = $('types');
+  ul.textContent = '';
+  $('typesHint').classList.toggle('hidden', types.length > 0);
+  for (const t of types) {
+    const li = document.createElement('li');
+    const lb = document.createElement('label');
+    const rb = document.createElement('input');
+    rb.type = 'radio'; rb.name = 'selType'; rb.checked = t.id === selType;
+    rb.addEventListener('change', () => { selType = t.id; });
+    lb.appendChild(rb);
+    lb.appendChild(chip(t.color));
+    const nm = document.createElement('span');
+    nm.textContent = `${t.name} ${countOf(t.id).total}個`;
+    lb.appendChild(nm);
+    li.appendChild(lb);
+    const del = document.createElement('button');
+    del.textContent = '消す';
+    del.addEventListener('click', () => {
+      if (!confirm(`「${t.name}」を一覧から消しますか?(外した・足した印も消えます)`)) return;
+      types = types.filter(x => x.id !== t.id);
+      for (const p in found) delete found[p][t.id];
+      for (const p in added) added[p] = added[p].filter(a => a.typeId !== t.id);
+      if (selType === t.id) selType = types.length ? types[0].id : null;
+      resolveOverlaps(pages.map(pg => pg.page));
+      refreshAll(); drawOverlay();
+    });
+    li.appendChild(del);
+    ul.appendChild(li);
+  }
+
+  // 結果
+  $('resultCard').classList.toggle('hidden', !pdf);
+  if (!pdf) return;
+  $('warns').textContent = '';
   for (const t of warnings()) {
     const li = document.createElement('li');
     li.textContent = t;
     $('warns').appendChild(li);
   }
-  addRow($('sumHead'), [cfg.relName, multi() ? '合計' : '箇所数', ...pageHeaders()], '', 'th');
-  for (const r of byItem()) addRow($('sumBody'), [r.item, ...r.counts], r.item === '不明' && r.counts[0] ? 'bad' : '');
-  addRow($('sumBody'), ['合計', ...countsOf(located())], 'total');
+  const cps = countedPages();
+  $('sumHead').textContent = '';
+  $('sumBody').textContent = '';
+  addRow($('sumHead'), ['種類', '合計', ...(multi() ? cps.map(pg => pg.page + 'ページ') : [])], '', 'th');
+  for (const gr of groups()) {
+    const c = countGroup(gr);
+    const name = document.createElement('span');
+    name.appendChild(chip(gr.color));
+    name.appendChild(document.createTextNode(' ' + gr.name + (gr.ids.length > 1 ? `(見本${gr.ids.length}つ)` : '')));
+    addRow($('sumBody'), [name, c.total, ...(multi() ? cps.map(pg => c.per[pg.page - 1]) : [])]);
+  }
+  if (!types.length) addRow($('sumBody'), ['(まだ見本がありません)', '']);
 
-  addRow($('pageHead'), pageHeader(), '', 'th');
-  for (const r of pageRows()) addRow($('pageBody'), r, r[2] === '一部(範囲が不完全)' || r[6] || r[7] ? 'bad' : '');
-
-  setMsg('読み込みが終わりました。', 'ok');
-  resultCard.classList.remove('hidden');
+  $('pageHead').textContent = '';
+  $('pageBody').textContent = '';
+  addRow($('pageHead'), ['数える', 'ページ', '図面名', '判定', ...groups().map(gr => gr.name)], '', 'th');
+  for (const pg of pages) {
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = pg.counted;
+    cb.setAttribute('aria-label', pg.page + 'ページを数える');
+    cb.addEventListener('change', async () => {
+      if (busy) { cb.checked = pg.counted; return; }
+      pg.counted = cb.checked;
+      if (pg.counted && types.length) {
+        busy = true;
+        for (const t of types) if (!found[pg.page][t.id]) await searchType(t, [pg.page]);
+        busy = false;
+        setMsg(`${pg.page}ページも数えました。`, 'ok');
+      }
+      refreshAll(); drawOverlay();
+    });
+    addRow($('pageBody'), [cb, pg.page, pg.title || '(読めない)', pg.kind,
+      ...groups().map(gr => { const c = countGroupPage(pg.page, gr); return c.done ? c.n : '未'; })]);
+  }
 }
 
-// シート名に使えない文字を外す
-const sheetName = s => s.replace(/[\\\/?*\[\]:]/g, '').slice(0, 31) || 'Sheet';
-
+// ---------- Excel ----------
 $('dl').addEventListener('click', () => {
-  if (!notes.length) return;
+  if (!pdf) return;
   const wb = XLSX.utils.book_new();
-  const A = cfg.relName, B = cfg.baseName;
+  const cps = countedPages();
 
-  const s1 = [[A, multi() ? '合計' : '箇所数', ...pageHeaders()]];
-  for (const r of byItem()) s1.push([r.item, ...r.counts]);
-  s1.push(['合計', ...countsOf(located())]);
+  const s1 = [['種類', '合計', ...(multi() ? cps.map(pg => pg.page + 'ページ') : [])]];
+  for (const gr of groups()) {
+    const c = countGroup(gr);
+    s1.push([gr.name, c.total, ...(multi() ? cps.map(pg => c.per[pg.page - 1]) : [])]);
+  }
   s1.push([]);
   s1.push(['ページごとの内訳']);
-  s1.push(pageHeader());
-  for (const r of pageRows()) s1.push(r);
+  s1.push(['ページ', '図面名', '判定', '数える', '種類', '見つけた数', '外した数', '足した数', '数']);
+  for (const pg of pages) {
+    for (const gr of groups()) {
+      const c = countGroupPage(pg.page, gr);
+      s1.push([pg.page, pg.title, pg.kind, pg.counted ? '数える' : '数えない', gr.name,
+        c.done ? c.auto : '未', c.done ? c.excl : '', c.done ? c.add : '', c.done ? c.n : '']);
+    }
+  }
   s1.push([]);
-  for (const t of warnings()) s1.push(['※' + t]);
-  s1.push(['※合計は全体図を基準にしています。拡大図は照合用で合計に入れていません。']);
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(s1), sheetName(A + '別集計'));
+  for (const w of warnings()) s1.push(['※' + w]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(s1), '種類別集計');
 
-  const s2 = [[A, B, multi() ? '合計' : '箇所数', ...pageHeaders()]];
-  for (const r of byItemBase()) s2.push([r.item, r.base, ...r.counts]);
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(s2), sheetName(A + '・' + B + '別'));
+  const s2 = [['図面名(階・範囲)', 'ページ', '判定', '種類', '数']];
+  for (const pg of cps) for (const gr of groups()) s2.push([pg.title, pg.page, pg.kind, gr.name, countGroupPage(pg.page, gr).n]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(s2), '階・範囲別');
 
-  const s3 = [['ページ', A, B, 'X', 'Y', '注記の原文', '状態']];
-  for (const n of notes) {
-    const pg = pages.find(o => o.page === n.page);
-    const state = pg && !pg.counted && n.state !== '切れた注記' ? n.state + '(照合用)' : n.state;
-    s3.push([n.page, n.item, n.base, n.x, n.y, n.text, state]);
+  const s3 = [['ページ', '種類', 'X', 'Y', '状態', '図面名']];
+  const r1 = v => Math.round(v * 10) / 10;
+  for (const pg of pages) {
+    for (const t of types) {
+      for (const m of (found[pg.page][t.id] || []).filter(m => !m.hidden)) {
+        s3.push([pg.page, t.name, r1(m.x), r1(m.y), (m.state === 'excluded' ? '外した' : '見つけた') + (pg.counted ? '' : '(数えないページ)'), pg.title]);
+      }
+    }
+    for (const a of added[pg.page]) {
+      const t = types.find(x => x.id === a.typeId);
+      if (t) s3.push([pg.page, t.name, r1(a.x), r1(a.y), '足した' + (pg.counted ? '' : '(数えないページ)'), pg.title]);
+    }
   }
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(s3), '一覧');
 
   XLSX.writeFile(wb, fileBase + '_数量集計.xlsx');
 });
+
+window.addEventListener('resize', () => { if (pdf && zoom === 1) showPage(cur); });
 </script>
 </body>
 </html>
