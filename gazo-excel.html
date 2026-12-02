@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<script src="lock.js"></script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>画像をエクセルに貼る</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f6f8; --fg: #222; --card: #fff; --sub: #666;
+      --line: #ccc; --accent: #1e5aa8; --danger: #c0392b; --ok: #1a8a3c;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #16181c; --fg: #e8e8e8; --card: #23262c; --sub: #aaa;
+        --line: #444; --accent: #4a8be0; --danger: #e5675a; --ok: #4cc27a;
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", "Yu Gothic", sans-serif;
+      background: var(--bg); color: var(--fg); font-size: 16px;
+      padding: 16px; max-width: 720px; margin: 0 auto;
+    }
+    h1 { font-size: 22px; margin-bottom: 8px; }
+    .lead { color: var(--sub); margin-bottom: 16px; line-height: 1.6; }
+    .card {
+      background: var(--card); border-radius: 12px; padding: 16px;
+      margin-bottom: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.08);
+    }
+    button {
+      width: 100%; padding: 16px; font-size: 17px; font-weight: bold;
+      border: none; border-radius: 10px; background: var(--accent); color: #fff; cursor: pointer;
+    }
+    button:active { opacity: .8; }
+    button:disabled { background: #888; cursor: default; }
+    button.sub { background: transparent; color: var(--accent); border: 2px solid var(--accent); margin-top: 10px; }
+    #info { margin: 12px 0; color: var(--sub); }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 10px;
+    }
+    .item { position: relative; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg); }
+    .item img { width: 100%; height: 100px; object-fit: contain; display: block; }
+    .item .no { font-size: 16px; padding: 4px 6px; color: var(--sub); }
+    .item .del {
+      position: absolute; top: 4px; right: 4px; width: 44px; height: 44px; padding: 0;
+      border-radius: 50%; background: rgba(0,0,0,.6); color: #fff; font-size: 20px; line-height: 44px;
+    }
+    .pagehead { grid-column: 1 / -1; font-weight: bold; font-size: 16px; margin-top: 6px; }
+    #status { text-align: center; margin-top: 10px; min-height: 22px; }
+    .ok { color: var(--ok); } .ng { color: var(--danger); }
+    input[type=file] { display: none; }
+  </style>
+</head>
+<body>
+  <h1>画像をエクセルに貼る</h1>
+  <p class="lead">画像を入れると、A4縦1ページに3枚ずつ、画像の右に5行の空欄が付いたエクセルを作ります。画像はこの端末の中だけで処理し、どこにも送りません。</p>
+
+  <div class="card">
+    <button id="pickBtn">画像を選ぶ</button>
+    <input type="file" id="file" accept="image/*" multiple>
+    <div id="info">まだ画像がありません</div>
+    <div class="grid" id="grid"></div>
+    <button class="sub" id="clearBtn" hidden>全部外す</button>
+  </div>
+
+  <div class="card">
+    <button id="makeBtn" disabled>エクセルを作る</button>
+    <div id="status"></div>
+  </div>
+
+<script>
+  const PER_PAGE = 3;
+  const MAX_SIDE = 1400; // エクセルに入れる画像の長い辺(px)。重くなりすぎないよう縮める
+  let images = []; // { dataUrl, w, h }
+
+  const $ = id => document.getElementById(id);
+  $('pickBtn').onclick = () => $('file').click();
+  $('file').onchange = async e => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+    setStatus('画像を読み込み中…', '');
+    let ng = 0;
+    for (const f of files) {
+      try { images.push(await loadImage(f)); } catch (err) { ng++; }
+    }
+    setStatus(ng ? ng + '枚は読み込めませんでした' : '', ng ? 'ng' : '');
+    render();
+  };
+  $('clearBtn').onclick = () => {
+    if (!confirm('入れた画像を全部外しますか?')) return;
+    images = []; render(); setStatus('', '');
+  };
+  $('makeBtn').onclick = makeExcel;
+
+  function setStatus(text, cls) {
+    const s = $('status'); s.textContent = text; s.className = cls;
+  }
+
+  function loadImage(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        let w = img.naturalWidth, h = img.naturalHeight;
+        const r = Math.min(1, MAX_SIDE / Math.max(w, h));
+        w = Math.round(w * r); h = Math.round(h * r);
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); // 透過PNGの背景を白に
+        ctx.drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        resolve({ dataUrl: c.toDataURL('image/jpeg', 0.85), w, h });
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('load')); };
+      img.src = url;
+    });
+  }
+
+  function render() {
+    const g = $('grid');
+    g.textContent = '';
+    images.forEach((im, i) => {
+      if (i % PER_PAGE === 0) {
+        const h = document.createElement('div');
+        h.className = 'pagehead';
+        h.textContent = (i / PER_PAGE + 1) + 'ページ目';
+        g.appendChild(h);
+      }
+      const d = document.createElement('div');
+      d.className = 'item';
+      const img = document.createElement('img');
+      img.src = im.dataUrl; img.alt = '';
+      const no = document.createElement('div');
+      no.className = 'no'; no.textContent = (i + 1) + '枚目';
+      const del = document.createElement('button');
+      del.className = 'del'; del.textContent = '×'; del.setAttribute('aria-label', (i + 1) + '枚目を外す');
+      del.onclick = () => { images.splice(i, 1); render(); };
+      d.append(img, no, del);
+      g.appendChild(d);
+    });
+    const n = images.length;
+    $('info').textContent = n ? '全' + n + '枚 → ' + Math.ceil(n / PER_PAGE) + 'ページ' : 'まだ画像がありません';
+    $('makeBtn').disabled = !n;
+    $('clearBtn').hidden = !n;
+  }
+
+  async function makeExcel() {
+    if (!images.length) return;
+    $('makeBtn').disabled = true;
+    setStatus('エクセルを作成中…', '');
+    try {
+      // 1枚分の枠:5行 × ROW_PT ポイント。下に GAP_PT の空き行
+      const ROWS = 5, ROW_PT = 46, GAP_PT = 12;
+      const IMG_COL_W = 46, TEXT_COL_W = 46;      // 列幅(文字数)
+      const colPx = IMG_COL_W * 7 + 5;            // 画像の列の幅(px のめやす)
+      const rowPx = ROW_PT * 96 / 72;             // 1行の高さ(px)
+      const boxW = colPx - 12, boxH = rowPx * ROWS - 12; // 画像を収める大きさ(余白込み)
+
+      const wb = new ExcelJS.Workbook();
+      const ws = wb.addWorksheet('画像', {
+        pageSetup: {
+          paperSize: 9, orientation: 'portrait',
+          fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+          horizontalCentered: true,
+          margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.6, header: 0.2, footer: 0.3 }
+        }
+      });
+      ws.headerFooter.oddFooter = '&C&P / &N';
+      ws.columns = [{ width: IMG_COL_W }, { width: TEXT_COL_W }];
+
+      const thin = { style: 'thin', color: { argb: 'FF000000' } };
+      const all = { top: thin, left: thin, bottom: thin, right: thin };
+
+      let r = 1;
+      images.forEach((im, i) => {
+        const top = r, bottom = r + ROWS - 1;
+        for (let k = top; k <= bottom; k++) {
+          ws.getRow(k).height = ROW_PT;
+          const c = ws.getCell(k, 2);
+          c.border = all;
+          c.alignment = { vertical: 'middle', wrapText: true };
+          c.font = { size: 12 };
+        }
+        ws.mergeCells(top, 1, bottom, 1);
+        ws.getCell(top, 1).border = all;
+
+        // 縦横の比率を変えずに枠へ収めて、真ん中に置く
+        const s = Math.min(boxW / im.w, boxH / im.h);
+        const w = Math.round(im.w * s), h = Math.round(im.h * s);
+        const offX = (colPx - w) / 2, offY = (rowPx * ROWS - h) / 2;
+        const id = wb.addImage({ base64: im.dataUrl, extension: 'jpeg' });
+        ws.addImage(id, {
+          tl: { col: offX / colPx, row: (top - 1) + offY / rowPx },
+          ext: { width: w, height: h },
+          editAs: 'oneCell'
+        });
+
+        r = bottom + 1;
+        const isPageEnd = (i + 1) % PER_PAGE === 0;
+        if (isPageEnd || i === images.length - 1) {
+          if (isPageEnd && i < images.length - 1) ws.getRow(bottom).addPageBreak();
+        } else {
+          ws.getRow(r).height = GAP_PT; // 枠と枠の間の空き
+          r++;
+        }
+      });
+
+      const buf = await wb.xlsx.writeBuffer();
+      const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const d = new Date();
+      const ymd = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = '画像エクセル_' + ymd + '.xlsx';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      setStatus('エクセルを作りました(' + Math.ceil(images.length / PER_PAGE) + 'ページ)', 'ok');
+    } catch (err) {
+      setStatus('作成に失敗しました:' + err.message, 'ng');
+    }
+    $('makeBtn').disabled = false;
+  }
+</script>
+</body>
+</html>
