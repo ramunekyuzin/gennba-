@@ -42,11 +42,15 @@
     else run();
   }
 
+  // 事務所ツールでログインしている端末なら、誰が開いたかも数える(ログインしていなければ空)
+  var token = '';
+  try { token = localStorage.getItem('officeToken') || ''; } catch (e) { /* 使えなくてもOK */ }
+
   fetch(GAS_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain' },
     // page: どのツールが開かれたか(利用回数の集計用。usage.html で見る)
-    body: JSON.stringify({ action: 'status', page: (location.pathname.split('/').pop() || 'index.html') }),
+    body: JSON.stringify({ action: 'status', page: (location.pathname.split('/').pop() || 'index.html'), token: token }),
   })
     .then(function (r) { return r.json(); })
     .then(function (j) {
