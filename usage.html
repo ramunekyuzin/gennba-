@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>ツールの利用回数</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f3f5f8; --card: #fff; --text: #182b43; --sub: #64748b; --line: #e1e7ef;
+      --main: #234e75; --mainText: #fff; --bar: #3b78b0; --track: #edf3f8; --ng: #bc4545;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --bg: #111c2b; --card: #1a283a; --text: #e6edf5; --sub: #a0b0c4; --line: #304155;
+        --main: #5084b6; --bar: #6fa3d4; --track: #273c54; --ng: #ffa59e;
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      background: var(--bg); color: var(--text); font-size: 16px; line-height: 1.6;
+      max-width: 760px; margin: 0 auto; padding: 24px 16px calc(40px + env(safe-area-inset-bottom));
+    }
+    button, a { -webkit-tap-highlight-color: transparent; font-family: inherit; touch-action: manipulation; }
+    button { cursor: pointer; }
+    button:focus-visible, a:focus-visible { outline: 3px solid #70b6da; outline-offset: 3px; }
+    [hidden] { display: none !important; }
+    a { color: var(--bar); }
+
+    .appHeader { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    h1 { font-size: 22px; letter-spacing: .04em; }
+    .eyebrow { font-size: 11px; letter-spacing: .18em; color: var(--sub); font-weight: 700; }
+    .reload { flex: none; white-space: nowrap; min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); font-size: 16px; }
+
+    .periods { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 14px; }
+    .periods button {
+      min-height: 48px; border-radius: 10px; border: 1px solid var(--line);
+      background: var(--card); color: var(--text); font-size: 16px; font-weight: 700;
+    }
+    .periods button[aria-pressed="true"] { background: var(--main); color: var(--mainText); border-color: var(--main); }
+
+    .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+    .tile { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+    .tile .label { font-size: 13px; color: var(--sub); }
+    .tile .value { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
+
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 8px 14px; margin-bottom: 14px; }
+    .card h2 { font-size: 16px; padding: 8px 0 4px; }
+    .row { padding: 10px 0; border-bottom: 1px solid var(--line); }
+    .row:last-child { border-bottom: 0; }
+    .rowHead { display: flex; align-items: baseline; gap: 8px; }
+    .rank { width: 2em; color: var(--sub); font-size: 14px; font-variant-numeric: tabular-nums; flex: none; }
+    .name { flex: 1; font-weight: 700; overflow-wrap: anywhere; }
+    .file { font-size: 13px; color: var(--sub); font-weight: 400; margin-left: 4px; }
+    .count { font-weight: 800; font-variant-numeric: tabular-nums; flex: none; }
+    .track { margin: 6px 0 0 2em; height: 10px; border-radius: 5px; background: var(--track); overflow: hidden; }
+    .fill { height: 100%; border-radius: 5px; background: var(--bar); }
+    .zero { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0 10px; }
+    .zero span { background: var(--track); border-radius: 999px; padding: 4px 12px; font-size: 15px; }
+
+    .msg { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; text-align: center; }
+    .msg.ng { color: var(--ng); }
+    .note { font-size: 14px; color: var(--sub); margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <header class="appHeader">
+    <div>
+      <div class="eyebrow">USAGE</div>
+      <h1>ツールの利用回数</h1>
+    </div>
+    <button type="button" class="reload" id="reload">更新</button>
+  </header>
+
+  <div class="periods" role="group" aria-label="期間">
+    <button type="button" data-days="1">今日</button>
+    <button type="button" data-days="7" aria-pressed="true">7日</button>
+    <button type="button" data-days="30">30日</button>
+    <button type="button" data-days="0">全部</button>
+  </div>
+
+  <div id="status" class="msg" role="status" aria-live="polite">読み込み中…</div>
+
+  <div id="main" hidden>
+    <div class="summary">
+      <div class="tile"><div class="label">開かれた回数</div><div class="value" id="total">0</div></div>
+      <div class="tile"><div class="label">使われたツール</div><div class="value" id="used">0</div></div>
+      <div class="tile"><div class="label">記録した日数</div><div class="value" id="days">0</div></div>
+    </div>
+
+    <section class="card">
+      <h2>よく使われている順</h2>
+      <div id="list"></div>
+    </section>
+
+    <section class="card" id="zeroCard" hidden>
+      <h2>この期間に使われていないツール</h2>
+      <div class="zero" id="zeroList"></div>
+    </section>
+
+    <p class="note">ページを開いた回数を数えています(再読み込みも1回)。誰が使ったかは記録していません。<br>
+      lock.js を読み込んでいないツール(チャット・翻訳・図面の記号拾い出しなど)は数えていません。</p>
+  </div>
+
+<script>
+(function () {
+  var GAS_URL = 'https://script.google.com/macros/s/AKfycbxKW8JNfxJs2HLOGGRZVWvSgUhsDG-oLFT0Bw0osTJy6wqtc4Ngtg9s_36py_Ae39_J/exec';
+  var TOKEN = '';
+  try { TOKEN = localStorage.getItem('officeToken') || ''; } catch (e) { /* 使えなくてもOK */ }
+  var data = null;
+  var days = 7;
+
+  var statusEl = document.getElementById('status');
+  var mainEl = document.getElementById('main');
+
+  function showMsg(text, ng, linkToOffice) {
+    statusEl.hidden = false;
+    statusEl.className = 'msg' + (ng ? ' ng' : '');
+    statusEl.textContent = text;
+    if (linkToOffice) {
+      var p = document.createElement('p');
+      p.style.marginTop = '10px';
+      var a = document.createElement('a');
+      a.href = 'office.html';
+      a.textContent = '事務所ツールを開く';
+      p.appendChild(a);
+      statusEl.appendChild(p);
+    }
+    mainEl.hidden = true;
+  }
+
+  // 'yyyy-MM-dd' から n 日前の 'yyyy-MM-dd'
+  function daysBefore(ymd, n) {
+    var p = ymd.split('-').map(Number);
+    var d = new Date(Date.UTC(p[0], p[1] - 1, p[2] - n));
+    return d.toISOString().slice(0, 10);
+  }
+
+  function render() {
+    if (!data) return;
+    var from = days > 0 ? daysBefore(data.today, days - 1) : '';
+    var sum = {}, total = 0, daySet = {};
+    data.rows.forEach(function (r) {
+      if (from && r[0] < from) return;
+      sum[r[1]] = (sum[r[1]] || 0) + r[2];
+      total += r[2];
+      daySet[r[0]] = true;
+    });
+    var pages = Object.keys(sum).sort(function (a, b) { return sum[b] - sum[a] || a.localeCompare(b); });
+    var max = pages.length ? sum[pages[0]] : 0;
+
+    document.getElementById('total').textContent = total.toLocaleString();
+    document.getElementById('used').textContent = pages.length;
+    document.getElementById('days').textContent = Object.keys(daySet).length;
+
+    var list = document.getElementById('list');
+    list.textContent = '';
+    if (!pages.length) {
+      var empty = document.createElement('p');
+      empty.className = 'note';
+      empty.style.padding = '8px 0 12px';
+      empty.textContent = 'この期間の記録はまだありません。';
+      list.appendChild(empty);
+    }
+    pages.forEach(function (page, i) {
+      var row = document.createElement('div'); row.className = 'row';
+      var head = document.createElement('div'); head.className = 'rowHead';
+      var rank = document.createElement('span'); rank.className = 'rank'; rank.textContent = (i + 1) + '.';
+      var name = document.createElement('span'); name.className = 'name';
+      name.textContent = data.names[page] || page;
+      if (data.names[page]) {
+        var f = document.createElement('span'); f.className = 'file'; f.textContent = page;
+        name.appendChild(f);
+      }
+      var count = document.createElement('span'); count.className = 'count'; count.textContent = sum[page].toLocaleString() + '回';
+      head.appendChild(rank); head.appendChild(name); head.appendChild(count);
+      var track = document.createElement('div'); track.className = 'track';
+      var fill = document.createElement('div'); fill.className = 'fill';
+      fill.style.width = (max ? Math.max(2, sum[page] / max * 100) : 0) + '%';
+      track.appendChild(fill);
+      row.appendChild(head); row.appendChild(track);
+      list.appendChild(row);
+    });
+
+    // ツール一覧にあるのに、この期間に1回も開かれていないもの
+    var zero = Object.keys(data.names).filter(function (p) { return !sum[p]; })
+      .sort(function (a, b) { return String(data.names[a]).localeCompare(String(data.names[b]), 'ja'); });
+    var zl = document.getElementById('zeroList');
+    zl.textContent = '';
+    zero.forEach(function (p) {
+      var s = document.createElement('span');
+      s.textContent = data.names[p];
+      s.title = p;
+      zl.appendChild(s);
+    });
+    document.getElementById('zeroCard').hidden = !zero.length;
+
+    statusEl.hidden = true;
+    mainEl.hidden = false;
+  }
+
+  function load() {
+    if (!TOKEN) { showMsg('事務所ツールにオーナーでログインしてから開いてください。', true, true); return; }
+    showMsg('読み込み中…', false, false);
+    fetch(GAS_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ action: 'usage', token: TOKEN })
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (!j.ok) {
+          if (j.code === 'AUTH') showMsg('ログインが切れています。事務所ツールでログインし直してください。', true, true);
+          else showMsg(j.error || '読み込めませんでした', true, false);
+          return;
+        }
+        data = j.result;
+        render();
+      })
+      .catch(function () { showMsg('つながりませんでした。電波のよいところで「更新」を押してください。', true, false); });
+  }
+
+  document.querySelectorAll('.periods button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      days = Number(b.dataset.days);
+      document.querySelectorAll('.periods button').forEach(function (x) {
+        x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
+      });
+      render();
+    });
+  });
+  document.getElementById('reload').addEventListener('click', load);
+  load();
+})();
+</script>
+</body>
+</html>

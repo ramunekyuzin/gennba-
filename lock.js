@@ -45,7 +45,8 @@
   fetch(GAS_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain' },
-    body: JSON.stringify({ action: 'status' }),
+    // page: どのツールが開かれたか(利用回数の集計用。usage.html で見る)
+    body: JSON.stringify({ action: 'status', page: (location.pathname.split('/').pop() || 'index.html') }),
   })
     .then(function (r) { return r.json(); })
     .then(function (j) {
