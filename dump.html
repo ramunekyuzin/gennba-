@@ -23,7 +23,7 @@ main{max-width:720px;margin:auto;padding:18px 16px max(24px,env(safe-area-inset-
 .field{margin-bottom:18px}
 .label{display:block;font-weight:700;margin-bottom:8px}
 .hint{font-size:14px;color:var(--muted);margin:0 0 8px}
-input[type=text],input[type=date],input[type=number]{width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:10px;padding:12px;min-height:50px}
+input[type=text],input[type=date],input[type=number],select{width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:10px;padding:12px;min-height:50px}
 input:focus-visible,button:focus-visible,.choice input:focus-visible+span,summary:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 .choices{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .choice{display:block;cursor:pointer}
@@ -62,6 +62,11 @@ input:focus-visible,button:focus-visible,.choice input:focus-visible+span,summar
 .day-head .d{font-weight:700;font-size:17px}
 .day-head .sum{font-weight:700;font-size:20px;color:var(--ok)}
 .recrow{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
+.vhead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:10px 0 4px;border-top:2px solid var(--line);font-weight:700}
+.vhead .vs{color:var(--ok)}
+.mvend{margin-top:8px}
+.mvend .vrow{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid var(--line);font-size:16px}
+.mvend .vrow b{white-space:nowrap}
 .del{min-height:44px;min-width:64px;font:inherit;font-size:16px;border-radius:10px;border:1px solid var(--ng);background:transparent;color:var(--ng);cursor:pointer}
 .empty{color:var(--muted);text-align:center;padding:16px 0;margin:0}
 .setrow input{min-width:0}
@@ -102,6 +107,8 @@ details.settings[open]>summary{margin-bottom:12px}
   .ps-sum td{text-align:right;font-weight:700;white-space:nowrap}
   .ps-day{break-inside:avoid;margin:0 0 7mm}
   .ps-day h2{font-size:13pt;margin:0 0 2mm}
+  .ps-vendor{font-size:12pt;font-weight:700;margin:4mm 0 1.5mm;break-after:avoid}
+  .ps-vsum{text-align:right;margin:1.5mm 0 0}
   .ps-day .ps-table th,.ps-day .ps-table td{padding:2mm}
   .ps-daysum{text-align:right;font-weight:700;margin:1.5mm 0 0}
 }
@@ -116,6 +123,12 @@ details.settings[open]>summary{margin-bottom:12px}
       <div class="field">
         <label class="label" for="date">日付</label>
         <input type="date" id="date">
+      </div>
+      <div class="field">
+        <label class="label" for="vendor">業者</label>
+        <p class="hint">前に入れた業者は候補に出ます</p>
+        <input type="text" id="vendor" list="vendorList" maxlength="40" placeholder="例：〇〇運輸" autocomplete="off">
+        <datalist id="vendorList"></datalist>
       </div>
       <div class="field" role="radiogroup" aria-labelledby="sizeLabel">
         <span class="label" id="sizeLabel">車格</span>
@@ -157,13 +170,14 @@ details.settings[open]>summary{margin-bottom:12px}
     </div>
     <div class="cal" id="cal"></div>
     <div class="total"><span id="totalLabel">月の合計</span><span><b id="grand">0</b> ㎥</span></div>
+    <div class="mvend" id="monthVendors"></div>
     <div id="detail"></div>
     <p class="msg" id="listMsg" role="status" aria-live="polite"></p>
   </section>
 
   <section class="card" aria-labelledby="rangeTitle">
     <h2 id="rangeTitle">期間のPDF</h2>
-    <p class="hint">始めの日と終わりの日を選ぶと、その間の記録を日ごとにまとめたPDFを作ります。</p>
+    <p class="hint">始めの日と終わりの日を選ぶと、その間の記録を日ごとにまとめたPDFを作ります。業者を選ぶと、その業者だけのPDFになります。</p>
     <div class="range">
       <input type="date" id="rangeFrom" aria-label="始めの日">
       <span>〜</span>
@@ -171,6 +185,8 @@ details.settings[open]>summary{margin-bottom:12px}
     </div>
     <label class="label" for="genbaRange">現場名（PDFに入ります）</label>
     <input type="text" id="genbaRange" maxlength="60" placeholder="例：〇〇線 道路改良工事">
+    <label class="label" for="rangeVendor" style="margin-top:12px">業者</label>
+    <select id="rangeVendor" class="vsel"></select>
     <button type="button" class="btn" id="rangePdfBtn" style="margin-top:12px">期間のPDFを作る</button>
     <p class="msg" id="rangeMsg" role="status" aria-live="polite"></p>
   </section>
@@ -198,7 +214,7 @@ const GAS_URL = "https://script.google.com/macros/s/AKfycbyh2K37JlbfDYcMTFsR58uQ
 
 const $ = (id) => document.getElementById(id);
 let sizes = [];    // [{name, load}]
-let records = [];  // [{id, date, size, load, count, trips, total}]
+let records = [];  // [{id, date, size, load, count, trips, total, vendor}]
 
 function esc(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function num(n){ return String(Math.round(Number(n) * 100) / 100); }
@@ -209,6 +225,42 @@ function jpDate(s){
   return m + "/" + d + "（" + w + "）";
 }
 function setMsg(el, text, kind){ el.textContent = text; el.className = "msg" + (kind ? " " + kind : ""); }
+
+// ---------- 業者 ----------
+const NO_VENDOR = "業者未入力";   // 業者の欄を足す前に登録した記録
+function vName(r){ return String(r.vendor || "").trim() || NO_VENDOR; }
+function vendorNames(){
+  const set = new Set(records.map(vName));
+  const list = [...set].filter(v => v !== NO_VENDOR).sort((a, b) => a.localeCompare(b, "ja"));
+  if (set.has(NO_VENDOR)) list.push(NO_VENDOR);
+  return list;
+}
+// 記録を業者ごとに分ける → [[業者名, 記録の配列], ...]
+function byVendor(recs){
+  const g = {};
+  recs.forEach(r => (g[vName(r)] = g[vName(r)] || []).push(r));
+  return vendorNames().filter(v => g[v]).map(v => [v, g[v]]);
+}
+function filterVendor(recs, v){ return v ? recs.filter(r => vName(r) === v) : recs; }
+// <select> に「全業者」と業者名を並べる(選んでいたものは残す)
+function fillVendorSelect(sel, keep){
+  sel.textContent = "";
+  [["", "全業者（業者ごとに分ける）"]].concat(vendorNames().map(v => [v, v])).forEach(([val, text]) => {
+    const o = document.createElement("option");
+    o.value = val; o.textContent = text;
+    sel.appendChild(o);
+  });
+  sel.value = vendorNames().includes(keep) ? keep : "";
+}
+function renderVendorList(){
+  const dl = $("vendorList");
+  dl.textContent = "";
+  vendorNames().filter(v => v !== NO_VENDOR).forEach(v => { const o = document.createElement("option"); o.value = v; dl.appendChild(o); });
+  fillVendorSelect($("rangeVendor"), $("rangeVendor").value);
+}
+function loadVendor(){ try { return localStorage.getItem("dump_vendor") || ""; } catch (e) { return ""; } }
+function saveVendor(v){ try { localStorage.setItem("dump_vendor", v); } catch (e) { /* 使えなくてもOK */ } }
+function fileSafe(s){ return s.replace(/[\\/:*?"<>|\s]+/g, "_"); }
 
 async function api(body){
   if (!GAS_URL) throw new Error("送信先(GAS_URL)が未設定です");
@@ -248,19 +300,22 @@ $("tripPlus").addEventListener("click", () => { $("trips").value = Math.max(0, c
 
 $("form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const s = currentSize(), c = currentCount(), t = currentTrips(), date = $("date").value;
+  const s = currentSize(), c = currentCount(), t = currentTrips(), date = $("date").value, vendor = $("vendor").value.trim();
   if (!date)        return setMsg($("msg"), "日付を入れてください", "ng");
+  if (!vendor)      return setMsg($("msg"), "業者を入れてください", "ng");
   if (!s)           return setMsg($("msg"), "車格を選んでください", "ng");
   if (!(c > 0))     return setMsg($("msg"), "台数は1以上で入れてください", "ng");
   if (!(t > 0))     return setMsg($("msg"), "回転数は1以上で入れてください", "ng");
   $("send").disabled = true; $("send").textContent = "登録中…"; setMsg($("msg"), "");
   try {
-    const rec = await api({ action: "add", data: { date: date, size: s.name, count: c, trips: t } });
+    const rec = await api({ action: "add", data: { date: date, vendor: vendor, size: s.name, count: c, trips: t } });
     records.push(rec);
+    saveVendor(vendor); renderVendorList();
     const [y, m] = date.split("-").map(Number);
     viewY = y; viewM = m - 1; selDate = date;
     renderDays();
-    setMsg($("msg"), jpDate(date) + " " + s.name + " " + c + "台×" + t + "回（" + num(rec.total) + "㎥）を登録しました", "ok");
+    if (!rec.vendor) setMsg($("msg"), "登録はできましたが、業者が保存されていません（GASを新しいバージョンでデプロイしてください）", "ng");
+    else setMsg($("msg"), jpDate(date) + " " + vendor + " " + s.name + " " + c + "台×" + t + "回（" + num(rec.total) + "㎥）を登録しました", "ok");
     $("count").value = 1; $("trips").value = 1; updateSubtotal();
   } catch (err) {
     setMsg($("msg"), "登録できませんでした: " + err.message, "ng");
@@ -299,23 +354,40 @@ function renderDays(){
   }
   $("cal").innerHTML = html;
   $("grand").textContent = num(month);
+  // 業者ごとの月の合計
+  const mKey = viewY + "-" + String(viewM + 1).padStart(2, "0") + "-";
+  $("monthVendors").innerHTML = byVendor(records.filter(r => r.date.startsWith(mKey)))
+    .map(([v, rs]) => '<div class="vrow"><span>' + esc(v) + '</span><b>' + num(sumOf(rs)) + ' ㎥</b></div>').join("");
   renderDetail();
 }
+let dayVendor = "";   // この日のPDFで選んでいる業者(""は全業者)
 function renderDetail(){
   if (!selDate) { $("detail").innerHTML = ""; return; }
   const recs = records.filter(r => r.date === selDate);
   const sum = recs.reduce((a, r) => a + Number(r.total), 0);
   $("detail").innerHTML = '<div class="day"><div class="day-head"><span class="d">' + jpDate(selDate) + '</span><span class="sum">' + num(sum) + ' ㎥</span></div>' +
     (recs.length
-      ? recs.map(r => '<div class="recrow"><span>' + esc(r.size) + ' × ' + r.count + '台 × ' + r.trips + '回 ＝ ' + num(r.total) + '㎥</span><button type="button" class="del" data-id="' + esc(r.id) + '">削除</button></div>').join("")
+      ? byVendor(recs).map(([v, rs]) =>
+          '<div class="vhead"><span>' + esc(v) + '</span><span class="vs">' + num(sumOf(rs)) + ' ㎥</span></div>' +
+          rs.map(r => '<div class="recrow"><span>' + esc(r.size) + ' × ' + r.count + '台 × ' + r.trips + '回 ＝ ' + num(r.total) + '㎥</span><button type="button" class="del" data-id="' + esc(r.id) + '">削除</button></div>').join("")
+        ).join("")
       : '<p class="empty">この日の記録はありません</p>') +
     (recs.length
       ? '<div class="pdfbox"><label class="label" for="genbaName">現場名（PDFに入ります）</label>' +
         '<input type="text" id="genbaName" maxlength="60" placeholder="例：〇〇線 道路改良工事" value="' + esc(loadGenba()) + '">' +
+        '<label class="label" for="pdfVendor" style="margin-top:12px">業者</label><select id="pdfVendor"></select>' +
         '<button type="button" class="btn" id="pdfBtn">この日のPDFを作る</button></div>'
       : "") +
     '</div>';
+  if ($("pdfVendor")) {
+    fillVendorSelect($("pdfVendor"), dayVendor);
+    // この日にいない業者は選べないようにする
+    const here = new Set(recs.map(vName));
+    [...$("pdfVendor").options].forEach(o => { if (o.value && !here.has(o.value)) o.remove(); });
+    if (!here.has($("pdfVendor").value)) $("pdfVendor").value = "";
+  }
 }
+$("detail").addEventListener("change", (e) => { if (e.target.id === "pdfVendor") dayVendor = e.target.value; });
 
 // ---------- PDF(印刷 → PDFとして保存) ----------
 // 現場名はこの端末にだけ覚えておく
@@ -330,13 +402,28 @@ function psTable(recs){
     recs.map(r => '<tr><td>' + esc(r.size) + '</td><td class="n">' + num(r.load) + '㎥</td><td class="n">' + r.count + '台</td><td class="n">' + r.trips + '回</td><td class="n">' + num(r.total) + '㎥</td></tr>').join("") +
     '</tbody></table>';
 }
-// 月の合計: その月の1日から、その月の中で last までの合計
-function monthSumRow(last){
+// 業者を1つ選んだときは表だけ、全業者のときは業者ごとに見出し・表・小計を分ける
+function psVendorTables(recs, v){
+  if (v) return psTable(recs);
+  return byVendor(recs).map(([name, rs]) =>
+    '<p class="ps-vendor">業者：' + esc(name) + '</p>' + psTable(rs) +
+    '<p class="ps-vsum">' + esc(name) + ' 小計　' + num(sumOf(rs)) + '㎥</p>').join("");
+}
+// 全業者のとき、合計の表に業者ごとの合計を足す
+function vendorSumRows(recs, v, label){
+  if (v) return "";
+  const g = byVendor(recs);
+  if (g.length < 2) return "";
+  return g.map(([name, rs]) => '<tr><th>' + label + '（' + esc(name) + '）</th><td>' + num(sumOf(rs)) + '㎥</td></tr>').join("");
+}
+// 月の合計: その月の1日から、その月の中で last までの合計(v を選んでいればその業者だけ)
+function monthSumRow(last, v){
   const [, m, d] = last.split("-").map(Number);
   const start = last.slice(0, 8) + "01";
-  const sum = sumOf(records.filter(r => r.date >= start && r.date <= last));
+  const sum = sumOf(filterVendor(records.filter(r => r.date >= start && r.date <= last), v));
   return '<tr><th>' + m + '月の合計（' + m + '/1〜' + m + '/' + d + '）</th><td>' + num(sum) + '㎥</td></tr>';
 }
+function vendorLine(v){ return v ? '<p class="ps-genba">業者：' + esc(v) + '</p>' : ""; }
 function printSheet(html, fileName){
   $("printSheet").innerHTML = html;
   // 保存するときのファイル名になる
@@ -346,16 +433,18 @@ function printSheet(html, fileName){
 }
 
 function makePdf(date){
-  const recs = records.filter(r => r.date === date);
+  const v = $("pdfVendor") ? $("pdfVendor").value : "";
+  const recs = filterVendor(records.filter(r => r.date === date), v);
   if (!recs.length) return;
   const genba = ($("genbaName") ? $("genbaName").value.trim() : loadGenba());
   printSheet(
     '<h1 class="ps-title">ダンプ搬出量</h1>' +
     '<p class="ps-date">' + fullDate(date) + '</p>' +
     (genba ? '<p class="ps-genba">現場名：' + esc(genba) + '</p>' : "") +
-    psTable(recs) +
-    '<table class="ps-sum"><tr><th>日の合計</th><td>' + num(sumOf(recs)) + '㎥</td></tr>' + monthSumRow(date) + '</table>',
-    "ダンプ搬出量_" + date);
+    vendorLine(v) +
+    psVendorTables(recs, v) +
+    '<table class="ps-sum"><tr><th>日の合計</th><td>' + num(sumOf(recs)) + '㎥</td></tr>' + monthSumRow(date, v) + '</table>',
+    "ダンプ搬出量_" + (v ? fileSafe(v) + "_" : "") + date);
 }
 $("detail").addEventListener("click", (e) => { if (e.target.id === "pdfBtn") makePdf(selDate); });
 
@@ -363,7 +452,8 @@ function makeRangePdf(){
   const from = $("rangeFrom").value, to = $("rangeTo").value;
   if (!from || !to) return setMsg($("rangeMsg"), "始めの日と終わりの日を選んでください", "ng");
   if (from > to)    return setMsg($("rangeMsg"), "終わりの日が始めの日より前になっています", "ng");
-  const recs = records.filter(r => r.date >= from && r.date <= to);
+  const v = $("rangeVendor").value;
+  const recs = filterVendor(records.filter(r => r.date >= from && r.date <= to), v);
   if (!recs.length) return setMsg($("rangeMsg"), "この期間の記録はありません", "ng");
   setMsg($("rangeMsg"), "");
   const byDay = {};
@@ -377,11 +467,13 @@ function makeRangePdf(){
     '<h1 class="ps-title">ダンプ搬出量</h1>' +
     '<p class="ps-date">' + fullDate(from) + ' 〜 ' + fullDate(to) + '</p>' +
     (genba ? '<p class="ps-genba">現場名：' + esc(genba) + '</p>' : "") +
-    dates.map(d => '<div class="ps-day"><h2>' + fullDate(d) + '</h2>' + psTable(byDay[d]) +
+    vendorLine(v) +
+    dates.map(d => '<div class="ps-day"><h2>' + fullDate(d) + '</h2>' + psVendorTables(byDay[d], v) +
       '<p class="ps-daysum">日の合計　' + num(sumOf(byDay[d])) + '㎥</p></div>').join("") +
     '<table class="ps-sum"><tr><th>期間の合計（' + dates.length + '日分）</th><td>' + num(sumOf(recs)) + '㎥</td></tr>' +
-    Object.keys(monthLast).sort().map(k => monthSumRow(monthLast[k])).join("") + '</table>',
-    "ダンプ搬出量_" + from + "_" + to);
+    vendorSumRows(recs, v, "期間の合計") +
+    Object.keys(monthLast).sort().map(k => monthSumRow(monthLast[k], v)).join("") + '</table>',
+    "ダンプ搬出量_" + (v ? fileSafe(v) + "_" : "") + from + "_" + to);
 }
 $("genbaRange").addEventListener("input", (e) => saveGenba(e.target.value.trim()));
 $("rangePdfBtn").addEventListener("click", makeRangePdf);
@@ -392,7 +484,7 @@ async function reload(){
   try {
     const res = await api({ action: "init" });
     sizes = res.sizes; records = res.records;
-    renderSizes(); renderSetRows(); renderDays();
+    renderSizes(); renderSetRows(); renderVendorList(); renderDays();
     const t = new Date();
     setMsg($("reloadMsg"), t.getHours() + ":" + String(t.getMinutes()).padStart(2, "0") + " 更新しました", "ok");
   } catch (err) {
@@ -412,12 +504,12 @@ $("nextM").addEventListener("click", () => { viewM++; if (viewM > 11) { viewM = 
 $("detail").addEventListener("click", async (e) => {
   const id = e.target.dataset && e.target.dataset.id; if (!id) return;
   const r = records.find(x => x.id === id); if (!r) return;
-  if (!confirm(jpDate(r.date) + " " + r.size + " × " + r.count + "台 × " + r.trips + "回 を削除しますか？")) return;
+  if (!confirm(jpDate(r.date) + " " + vName(r) + " " + r.size + " × " + r.count + "台 × " + r.trips + "回 を削除しますか？")) return;
   e.target.disabled = true;
   try {
     await api({ action: "delete", id: id });
     records = records.filter(x => x.id !== id);
-    renderDays();
+    renderVendorList(); renderDays();
     setMsg($("listMsg"), "削除しました", "ok");
   } catch (err) {
     e.target.disabled = false;
@@ -461,11 +553,13 @@ $("saveSet").addEventListener("click", async () => {
   $("rangeFrom").value = ymd(new Date(now.getFullYear(), now.getMonth(), 1));
   $("rangeTo").value = ymd(now);
   $("genbaRange").value = loadGenba();
+  $("vendor").value = loadVendor();
+  renderVendorList();
   renderDays();
   try {
     const res = await api({ action: "init" });
     sizes = res.sizes; records = res.records;
-    renderSizes(); renderSetRows(); renderDays();
+    renderSizes(); renderSetRows(); renderVendorList(); renderDays();
   } catch (err) {
     $("sizes").innerHTML = '<p class="empty">読み込めませんでした</p>';
     setMsg($("listMsg"), err.message, "ng");
