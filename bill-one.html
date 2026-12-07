@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<script src="lock.js"></script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>BillOne 登録情報の入力</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f3f5f8; --card: #fff; --text: #182b43; --sub: #64748b; --line: #e1e7ef;
+      --main: #234e75; --mainText: #fff; --ok: #257967; --ng: #bc4545;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --bg: #111c2b; --card: #1a283a; --text: #e6edf5; --sub: #a0b0c4; --line: #304155;
+        --main: #5084b6; --ok: #5cc4a6; --ng: #ffa59e;
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      background: var(--bg); color: var(--text); font-size: 16px; line-height: 1.6;
+      max-width: 640px; margin: 0 auto; padding: 24px 16px calc(40px + env(safe-area-inset-bottom));
+    }
+    button, input, select { -webkit-tap-highlight-color: transparent; font-family: inherit; }
+    button { cursor: pointer; touch-action: manipulation; }
+    button:disabled { opacity: .5; cursor: wait; }
+    button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #70b6da; outline-offset: 3px; }
+    [hidden] { display: none !important; }
+
+    h1 { font-size: 22px; margin-bottom: 8px; }
+    .lead { color: var(--sub); margin-bottom: 20px; }
+
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 16px; margin-bottom: 16px; }
+    .card h2 { font-size: 18px; margin-bottom: 12px; }
+    .field { margin-bottom: 16px; }
+    .field:last-child { margin-bottom: 0; }
+    label { display: block; font-weight: bold; margin-bottom: 6px; }
+    .req { font-size: 13px; color: var(--ng); margin-left: 6px; font-weight: normal; }
+    .hint { font-size: 14px; color: var(--sub); margin-top: 4px; }
+    .err { font-size: 15px; color: var(--ng); margin-top: 4px; }
+    input, select {
+      width: 100%; min-height: 54px; padding: 12px 16px; font-size: 16px;
+      border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text);
+    }
+    input.bad { border-color: var(--ng); }
+
+    .radios { display: flex; gap: 10px; }
+    .radios label {
+      flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px;
+      min-height: 54px; border: 1px solid var(--line); border-radius: 12px; font-weight: normal; margin: 0; cursor: pointer;
+    }
+    .radios input { width: 22px; min-height: 22px; height: 22px; }
+
+    .btn {
+      width: 100%; min-height: 56px; font-size: 18px; font-weight: bold; border-radius: 12px;
+      background: var(--main); color: var(--mainText); border: 1px solid var(--main);
+    }
+    #status { margin-top: 12px; text-align: center; }
+    #status.ng { color: var(--ng); }
+
+    .done { text-align: center; padding: 32px 16px; }
+    .done h2 { font-size: 22px; color: var(--ok); margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <h1>BillOne 登録情報の入力</h1>
+
+  <div id="badUrl" class="card" hidden>
+    <p>URLが正しくありません。お知らせしたURLかQRコードから開き直してください。</p>
+  </div>
+
+  <form id="form" novalidate hidden>
+    <p class="lead">請求書の受け取り(BillOne)の登録に使います。すべての欄を入力して送信してください。</p>
+
+    <div class="card">
+      <h2>会社</h2>
+      <div class="field">
+        <label for="company">会社名<span class="req">必須</span></label>
+        <input id="company" type="text" autocomplete="organization" maxlength="100">
+      </div>
+      <div class="field">
+        <label for="address">会社住所<span class="req">必須</span></label>
+        <input id="address" type="text" autocomplete="street-address" maxlength="200">
+        <p class="hint">例:○○県○○市○○町1-2-3</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>振込口座</h2>
+      <div class="field">
+        <label for="bank">銀行名<span class="req">必須</span></label>
+        <input id="bank" type="text" maxlength="50">
+      </div>
+      <div class="field">
+        <label for="branch">支店名<span class="req">必須</span></label>
+        <input id="branch" type="text" maxlength="50">
+      </div>
+      <div class="field">
+        <label>種別<span class="req">必須</span></label>
+        <div class="radios">
+          <label><input type="radio" name="kind" value="普通" checked>普通</label>
+          <label><input type="radio" name="kind" value="当座">当座</label>
+        </div>
+      </div>
+      <div class="field">
+        <label for="number">口座番号<span class="req">必須</span></label>
+        <input id="number" type="text" inputmode="numeric" maxlength="7" autocomplete="off">
+        <p class="hint">7桁の数字</p>
+      </div>
+      <div class="field">
+        <label for="holder">口座名義(カナ)<span class="req">必須</span></label>
+        <input id="holder" type="text" maxlength="60" autocomplete="off">
+        <p class="hint">通帳のとおりにカタカナで(例:カ)○○○○)</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>ご担当者</h2>
+      <div class="field">
+        <label for="person">お名前<span class="req">必須</span></label>
+        <input id="person" type="text" autocomplete="name" maxlength="50">
+      </div>
+      <div class="field">
+        <label for="email">メールアドレス<span class="req">必須</span></label>
+        <input id="email" type="email" inputmode="email" autocomplete="email" maxlength="100">
+      </div>
+    </div>
+
+    <button id="sendBtn" class="btn" type="submit">送信する</button>
+    <p id="status" role="status"></p>
+  </form>
+
+  <div id="done" class="card done" hidden>
+    <h2>送信しました</h2>
+    <p>ご入力ありがとうございました。このページは閉じてかまいません。</p>
+  </div>
+
+  <script>
+    // ============================================
+    // BillOne登録GAS WebアプリのURL（デプロイ後に貼る）
+    // 合言葉はURLの ?k= で受け取り、GAS側で確認する
+    // ============================================
+    const GAS_URL = 'https://script.google.com/macros/s/AKfycbxL99If-TaspjNUxonIYxZ-vNkXVTsfCNnIzAArWtmDSQoc_IkjLZOq5BQTZhc9iil5/exec';
+
+    const $ = id => document.getElementById(id);
+    const key = new URLSearchParams(location.search).get('k') || '';
+
+    if (key) $('form').hidden = false;
+    else $('badUrl').hidden = false;
+
+    // 全角の数字・英字・記号・スペースを半角に直す
+    function toHalf(s) {
+      return s.replace(/[！-～]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/　/g, ' ');
+    }
+    // ひらがな → カタカナ、半角カナ → 全角カナ
+    function toKana(s) {
+      s = s.normalize('NFKC');
+      return s.replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 0x60));
+    }
+
+    // 入力値の整え方と確認(GAS側でも同じ確認をする)
+    const RULES = {
+      company: { fix: v => v.trim() },
+      address: { fix: v => v.trim() },
+      bank:    { fix: v => v.trim() },
+      branch:  { fix: v => v.trim() },
+      number:  { fix: v => toHalf(v).replace(/[\s\-‐‑‒–—―−ーｰ]/g, ''),
+                 check: v => /^\d{7}$/.test(v) ? '' : '7桁の数字で入力してください' },
+      holder:  { fix: v => toKana(v).replace(/\s+/g, ' ').trim(),
+                 check: v => /^[ァ-ヶーA-Za-z0-9 ().,\-\/]+$/.test(v) ? '' : 'カタカナで入力してください' },
+      person:  { fix: v => v.trim() },
+      email:   { fix: v => toHalf(v).trim(),
+                 check: v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? '' : 'メールアドレスの形が正しくありません' },
+    };
+
+    function showErr(id, msg) {
+      const input = $(id);
+      let p = input.parentNode.querySelector('.err');
+      if (!msg) {
+        input.classList.remove('bad');
+        if (p) p.remove();
+        return;
+      }
+      input.classList.add('bad');
+      if (!p) {
+        p = document.createElement('p');
+        p.className = 'err';
+        input.parentNode.appendChild(p);
+      }
+      p.textContent = msg;
+    }
+
+    function collect() {
+      const data = {};
+      let first = null;
+      for (const id in RULES) {
+        const r = RULES[id];
+        const v = r.fix($(id).value);
+        $(id).value = v;
+        const msg = !v ? '入力してください' : (r.check ? r.check(v) : '');
+        showErr(id, msg);
+        if (msg && !first) first = id;
+        data[id] = v;
+      }
+      data.kind = document.querySelector('input[name=kind]:checked').value;
+      if (first) { $(first).focus(); return null; }
+      return data;
+    }
+
+    // 入力し直したらエラー表示を消す
+    for (const id in RULES) $(id).addEventListener('input', () => showErr(id, ''));
+
+    function setStatus(msg, ng) {
+      $('status').textContent = msg;
+      $('status').className = ng ? 'ng' : '';
+    }
+
+    $('form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const data = collect();
+      if (!data) { setStatus('入力に足りないところがあります', true); return; }
+      const btn = $('sendBtn');
+      btn.disabled = true;
+      setStatus('送信中…');
+      try {
+        if (!GAS_URL) throw new Error('準備中です。しばらくしてからお試しください');
+        const r = await fetch(GAS_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain' },
+          body: JSON.stringify({ k: key, data: data }),
+        });
+        const res = await r.json();
+        if (!res.ok) throw new Error(res.error || '送信できませんでした');
+        $('form').hidden = true;
+        $('done').hidden = false;
+        window.scrollTo(0, 0);
+      } catch (err) {
+        setStatus('エラー: ' + err.message, true);
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
