@@ -178,6 +178,10 @@ main{max-width:1100px;padding:36px 28px 150px}
         <button id="load" class="pri grow" type="button">データを読み込む</button>
         <button id="wipe" type="button">データをクリア</button>
       </div>
+      <div class="row" style="margin-top:8px">
+        <button id="fromDeki" class="grow" type="button">出来高計算表から読み込む</button>
+      </div>
+      <p class="input-hint">出来高計算表から読み込むと、番号・工種・細目名・金額が計算表と同じになります。</p>
       <div id="colBox" hidden>
         <div class="cols" id="cols"></div>
         <p class="msg">読み取りが合わない場合は、各項目に対応する列を選び直してください。</p>
@@ -311,7 +315,7 @@ function buildRows(){
     const same=/^(同上|〃|仝上|仝|")/.test(raw);
     const eff=same&&prevName?prevName:raw; prevName=eff;
     seq++;
-    const row={line,no:(m.no>=0&&r[m.no])?r[m.no]:String(seq),ks,name:raw,eff,amt:m.amt>=0?toNum(r[m.amt]):0,key:norm(ks+"|"+eff)};
+    const row={line,no:m.no>=0?(r[m.no]||""):String(seq),ks,name:raw,eff,amt:m.amt>=0?toNum(r[m.amt]):0,key:norm(ks+"|"+eff)};
     ROWS.push(row);
     const given=m.ryaku>=0?Number((r[m.ryaku]||"").normalize("NFKC").replace(/[^\d]/g,"")):0;
     if(given&&BYN[given]) S.pick[row.key]={n:given,src:"fix",why:"貼ったデータの略番"};
@@ -379,7 +383,7 @@ function itemHtml(r,terms){
       <span class="n">${p.n??"—"}</span><span class="s">${LABEL[p.src]}</span></button>
     <div class="body">
       <div class="top"><span class="nm">${hl(r.name,terms)}${r.name!==r.eff?`<span class="meta">（＝${esc(r.eff)}）</span>`:""}</span><span class="amt">${yen(r.amt)}</span></div>
-      <div class="meta">No.${esc(r.no)}${r.ks?" ・ "+hl(r.ks,terms):""}${k?` ・ <span class="rk">${hl(clean(k.k),terms)}</span>（${esc(k.g)}）`:""}${p.why&&p.src!=="fix"?" ・ "+esc(p.why):""}</div>
+      <div class="meta">${r.no?"No."+esc(r.no):"No.なし"}${r.ks?" ・ "+hl(r.ks,terms):""}${k?` ・ <span class="rk">${hl(clean(k.k),terms)}</span>（${esc(k.g)}）`:""}${p.why&&p.src!=="fix"?" ・ "+esc(p.why):""}</div>
       ${p.src==="low"?`<button class="ok" type="button" data-ok="${esc(r.key)}">✓ ${p.n}でOK</button>`:""}
     </div></div>`;
 }
@@ -520,8 +524,42 @@ function copyCol(){
   copy(out.join("\n"),"略番の列をコピーした。元のスプシの隣の列に貼ってね");
 }
 
+/* ===== 出来高計算表から読み込む（番号を計算表と同じにする） ===== */
+const DEKI_GAS_URL="https://script.google.com/macros/s/AKfycbwgvxNO1XkCvcSkZfcaeXU9-LDjsVh9wXVBtfS2igwyv48a45MioPn3K7QJo5kIPKZsHg/exec";
+const LS_DPW="sr2_dpw";
+async function dekiFetch(pw,site){
+  const res=await fetch(DEKI_GAS_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},
+    body:JSON.stringify({action:"items",pw,site:site||""})});
+  const text=await res.text();
+  try{return JSON.parse(text);}catch(e){throw new Error("GASからの返事が読めなかった（デプロイがまだかも）");}
+}
+async function loadDeki(){
+  if(aiBusy) return;
+  let pw=""; try{pw=localStorage.getItem(LS_DPW)||"";}catch(e){}
+  if(!pw){ pw=prompt("出来高計算表の合言葉を入れてね")||""; if(!pw) return; }
+  const btn=$("fromDeki"); btn.disabled=true; setMsg("出来高計算表から読み込み中…");
+  try{
+    let j=await dekiFetch(pw,"");
+    if(!j.ok){ try{localStorage.removeItem(LS_DPW);}catch(e){} throw new Error(j.error||"読み込めなかった"); }
+    try{localStorage.setItem(LS_DPW,pw);}catch(e){}
+    if((j.sites||[]).length>1){
+      const a=prompt("現場を番号で選んでね\n"+j.sites.map((s,i)=>(i+1)+": "+s).join("\n"),"1");
+      const s=j.sites[Number(a)-1];
+      if(!s){ setMsg(""); btn.disabled=false; return; }
+      if(s!==j.site){ j=await dekiFetch(pw,s); if(!j.ok) throw new Error(j.error||"読み込めなかった"); }
+    }
+    if(!(j.items||[]).length) throw new Error("細目が1件もなかった");
+    const cell=v=>String(v??"").replace(/[\t\r\n]+/g," ");
+    $("paste").value=["No\t工種\t細目\t金額"].concat(j.items.map(i=>[cell(i.no),cell(i.kind),cell(i.name),Number(i.amount)||0].join("\t"))).join("\n");
+    loadPaste();
+    if(ROWS.length) setMsg(`出来高計算表から${ROWS.length}件を読み込みました（番号は計算表と同じ）`);
+  }catch(e){ setMsg("読み込みエラー: "+e.message,true); }
+  btn.disabled=false;
+}
+
 /* ===== イベント ===== */
 $("load").onclick=loadPaste;
+$("fromDeki").onclick=loadDeki;
 $("wipe").onclick=()=>{ if(!confirm("貼ったデータと略番をぜんぶ消す？\n（自分で確定した略番の記憶は残るよ）"))return;
   $("q").value="";onlyChk=false;$("onlyChk").setAttribute("aria-pressed","false");S={raw:"",map:null,pick:{}};ROWS=[];TABLE=[];HEAD=null;$("paste").value="";$("pasteBox").open=true;save();setMsg("");renderAll(); };
 $("ai").onclick=runAI;
