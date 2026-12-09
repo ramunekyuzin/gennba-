@@ -521,6 +521,17 @@ body.searching .pick{display:none}
 html[data-look="eva"] .fav-empty,html[data-look="eva"] .share-check{border-radius:0}
 /* カテゴリ一覧(PCは左の列、スマホは検索の下に横並び)と、詰めたカード */
 section.off{display:none}
+/* 「すべて」のとき、見出しを押すとそのカテゴリをたたむ */
+section h2{min-height:44px}
+section h2::after{order:1}
+section h2:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.fold-mark{display:none;order:2;flex:none;color:var(--ink-2);font-size:24px;line-height:1}
+.fold-mark::before{content:"▾"}
+#sections.can-fold section h2{cursor:pointer;user-select:none;-webkit-user-select:none}
+#sections.can-fold .fold-mark{display:inline}
+#sections.can-fold section.folded .fold-mark::before{content:"▸"}
+#sections.can-fold section.folded>.grid,#sections.can-fold section.folded>.fav-empty{display:none}
+#sections.can-fold section.folded{margin-bottom:8px}
 section h2{font-size:18px;padding-left:10px;border-left:4px solid var(--accent)}
 .card{min-height:76px;padding:12px}
 .icon{width:42px;height:42px}
@@ -1136,6 +1147,43 @@ function render(){
   sectionsEl.innerHTML = pick + `<div id="allSections">${all}</div>`;
 }
 
+// ---------- たたむ(「すべて」を見ているときだけ。たたんだカテゴリはこの端末に覚えておく) ----------
+const FOLD_KEY = "officeFolded";
+let FOLDED = new Set();
+try { FOLDED = new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || "[]").map(String)); } catch (e) {}
+function canFold(){ return VIEW === "all" && !qEl.value.trim(); }
+function applyFold(){
+  const can = canFold();
+  sectionsEl.classList.toggle("can-fold", can);
+  document.querySelectorAll("#sections section").forEach(sec => {
+    const h = sec.querySelector("h2");
+    if (!h) return;
+    if (!h.querySelector(".fold-mark")) {
+      const m = document.createElement("span");
+      m.className = "fold-mark"; m.setAttribute("aria-hidden", "true");
+      h.appendChild(m);
+    }
+    const folded = FOLDED.has(sec.dataset.view);
+    sec.classList.toggle("folded", folded);
+    if (can) { h.setAttribute("role", "button"); h.tabIndex = 0; h.setAttribute("aria-expanded", !folded); }
+    else { h.removeAttribute("role"); h.removeAttribute("tabindex"); h.removeAttribute("aria-expanded"); }
+  });
+}
+function toggleFold(h){
+  if (!canFold()) return;
+  const v = h.closest("section").dataset.view;
+  if (FOLDED.has(v)) FOLDED.delete(v); else FOLDED.add(v);
+  try { localStorage.setItem(FOLD_KEY, JSON.stringify([...FOLDED])); } catch (e) {}
+  applyFold();
+}
+sectionsEl.addEventListener("click", e => {
+  const h = e.target.closest("section > h2");
+  if (h) toggleFold(h);
+});
+sectionsEl.addEventListener("keydown", e => {
+  if (e.target.matches("section > h2") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggleFold(e.target); }
+});
+
 // ---------- お気に入り・共有 ----------
 let FAVS = new Set();      // 自分のお気に入り(ツールID)
 let VIEW = "all";          // 今見ているカテゴリ(all・fav・shared・"c:カテゴリ名")
@@ -1228,6 +1276,7 @@ function filter(){
     shown += n;
   });
   emptyEl.classList.toggle("show", shown === 0 && TOOLS.length > 0);
+  applyFold();
 }
 
 // ---------- 編集モード ----------
