@@ -160,13 +160,19 @@ main{max-width:1100px;padding:36px 28px 150px}
 <body>
 <main>
   <header class="apphead"><div class="appmark" aria-hidden="true">⇄</div><div><div class="eyebrow">CONSTRUCTION WORKSPACE</div><h1>細目 ⇄ 略番</h1><p class="lead" id="lead">細目の整理から略番の振り分けまで、ひとつの画面で。</p></div></header>
-  <div class="seg mode" role="group" aria-label="モード"><button id="mSort" type="button" aria-pressed="true">細目を振り分ける</button><button id="mFind" type="button" aria-pressed="false">略番をさがす</button></div>
+  <div class="seg mode" role="group" aria-label="モード"><button id="mSort" type="button" aria-pressed="true">細目を振り分ける</button><button id="mFind" type="button" aria-pressed="false">略番をさがす</button><button id="mItem" type="button" aria-pressed="false">細目をさがす</button></div>
   <ol id="workflow" class="steps" aria-label="作業の流れ"><li class="active" id="stepPaste"><b>1</b>データを貼り付け</li><li id="stepReview"><b>2</b>振り分け・確認</li><li id="stepCopy"><b>3</b>コピーして戻す</li></ol>
 
   <section id="find" hidden>
     <div class="card finder"><div class="section-label">CODE DIRECTORY</div><h2 class="section-title">略番をさがす</h2><p class="review-note">名称・番号・関連する言葉で検索。番号のボタンでコピーできます。</p><label class="paste-label" for="fq">キーワード</label><div class="search-wrap"><input id="fq" type="search" placeholder="例：足場、生コン、13" aria-label="略番をさがす"><button id="clearFq" type="button" aria-label="略番検索をクリア" hidden>×</button></div><div class="find-filter"><label for="fgSelect">工種で絞り込み</label><select id="fgSelect"><option value="">すべての工種</option></select></div></div>
     <p class="msg" id="fmeta" role="status"></p>
     <div id="flist"></div>
+  </section>
+
+  <section id="sfind" hidden>
+    <div class="card finder"><div class="section-label">ITEM DIRECTORY</div><h2 class="section-title">細目をさがす</h2><p class="review-note">出来高計算表の細目を、言葉か番号でさがせます。番号は計算表と同じ。番号のボタンでコピーできます。</p><label class="paste-label" for="sq">キーワード</label><div class="search-wrap"><input id="sq" type="search" placeholder="例：廃棄物、足場、56" aria-label="細目をさがす"><button id="clearSq" type="button" aria-label="細目検索をクリア" hidden>×</button></div><div class="row" style="margin-top:12px"><button id="sReload" type="button">出来高計算表から読み直す</button></div></div>
+    <p class="msg" id="smeta" role="status"></p>
+    <div id="slist"></div>
   </section>
 
   <section class="card" id="pasteCard">
@@ -352,18 +358,19 @@ function hl(text,terms){
   return out;
 }
 function renderAll(){
-  const has=ROWS.length>0, find=mode==="find";
-  $("welcome").hidden=find||has;$("workflow").hidden=find;
-  $("find").hidden=!find; $("pasteCard").hidden=find;
-  $("lead").textContent=find?"出来高査定基準の略番を、言葉か番号でさがす":"貼り付け・AI振り分け・確認・コピーを、ひとつの画面で。";
-  if(find){ $("work").hidden=true; $("dock").hidden=true; renderFind(); return; }
+  const has=ROWS.length>0, find=mode==="find", sf=mode==="item", off=find||sf;
+  $("welcome").hidden=off||has;$("workflow").hidden=off;
+  $("find").hidden=!find; $("sfind").hidden=!sf; $("pasteCard").hidden=off;
+  $("lead").textContent=find?"出来高査定基準の略番を、言葉か番号でさがす":sf?"出来高計算表の細目を、言葉か番号でさがす":"貼り付け・AI振り分け・確認・コピーを、ひとつの画面で。";
+  if(off){ $("work").hidden=true; $("dock").hidden=true; if(find) renderFind(); else renderItems(); return; }
   $("welcome").hidden=has;
   $("stepPaste").classList.toggle("active",!has);$("stepReview").classList.toggle("active",has);
   $("work").hidden=!has; $("dock").hidden=!has; $("colBox").hidden=!S.raw||!S.map;
   $("pasteSum").textContent=has?`読み込みデータ・列の設定（${ROWS.length}件）`:"データを読み込む";
   if(S.raw&&S.map){renderCols();if(aiBusy)$("cols").querySelectorAll("select").forEach(e=>e.disabled=true);}
   if(!has){ if(S.raw) setMsg("細目が1件も読めなかった。列の割当を見てね",true); return; }
-  setMsg(`${ROWS.length}件を読み込みました`);
+  const bad=noMismatch();
+  setMsg(`${ROWS.length}件を読み込みました`+(bad?`。番号が出来高計算表と違う細目が${bad}件あります。「出来高計算表から読み込む」を押すと合います`:""),bad>0);
   renderStat(); renderList();
 }
 function counts(){const c={fix:0,ai:0,low:0,none:0};for(const r of ROWS)c[pickOf(r).src]++;return c;}
@@ -533,22 +540,34 @@ async function dekiFetch(pw,site){
   const text=await res.text();
   try{return JSON.parse(text);}catch(e){throw new Error("GASからの返事が読めなかった（デプロイがまだかも）");}
 }
+const LS_DITEMS="sr2_deki";
+let DEKI=null; try{DEKI=JSON.parse(localStorage.getItem(LS_DITEMS)||"null");}catch(e){}
+if(!DEKI||!Array.isArray(DEKI.items)) DEKI=null;
+let dekiBusy=false, dekiTried=false, sErr="";
+/* 合言葉と現場を確かめて、出来高計算表の細目を取ってくる（取れたら端末に覚える）。やめたときは null */
+async function dekiGet(){
+  let pw=""; try{pw=localStorage.getItem(LS_DPW)||"";}catch(e){}
+  if(!pw){ pw=prompt("出来高計算表の合言葉を入れてね")||""; if(!pw) return null; }
+  let j=await dekiFetch(pw,"");
+  if(!j.ok){ try{localStorage.removeItem(LS_DPW);}catch(e){} throw new Error(j.error||"読み込めなかった"); }
+  try{localStorage.setItem(LS_DPW,pw);}catch(e){}
+  if((j.sites||[]).length>1){
+    const a=prompt("現場を番号で選んでね\n"+j.sites.map((s,i)=>(i+1)+": "+s).join("\n"),"1");
+    const s=j.sites[Number(a)-1];
+    if(!s) return null;
+    if(s!==j.site){ j=await dekiFetch(pw,s); if(!j.ok) throw new Error(j.error||"読み込めなかった"); }
+  }
+  if(!(j.items||[]).length) throw new Error("細目が1件もなかった");
+  DEKI={site:String(j.site||""),items:j.items.map(i=>({no:String(i.no??"").trim(),kind:String(i.kind??""),name:String(i.name??""),amount:Number(i.amount)||0}))};
+  try{localStorage.setItem(LS_DITEMS,JSON.stringify(DEKI));}catch(e){}
+  return j;
+}
 async function loadDeki(){
   if(aiBusy) return;
-  let pw=""; try{pw=localStorage.getItem(LS_DPW)||"";}catch(e){}
-  if(!pw){ pw=prompt("出来高計算表の合言葉を入れてね")||""; if(!pw) return; }
   const btn=$("fromDeki"); btn.disabled=true; setMsg("出来高計算表から読み込み中…");
   try{
-    let j=await dekiFetch(pw,"");
-    if(!j.ok){ try{localStorage.removeItem(LS_DPW);}catch(e){} throw new Error(j.error||"読み込めなかった"); }
-    try{localStorage.setItem(LS_DPW,pw);}catch(e){}
-    if((j.sites||[]).length>1){
-      const a=prompt("現場を番号で選んでね\n"+j.sites.map((s,i)=>(i+1)+": "+s).join("\n"),"1");
-      const s=j.sites[Number(a)-1];
-      if(!s){ setMsg(""); btn.disabled=false; return; }
-      if(s!==j.site){ j=await dekiFetch(pw,s); if(!j.ok) throw new Error(j.error||"読み込めなかった"); }
-    }
-    if(!(j.items||[]).length) throw new Error("細目が1件もなかった");
+    const j=await dekiGet();
+    if(!j){ setMsg(""); btn.disabled=false; return; }
     const cell=v=>String(v??"").replace(/[\t\r\n]+/g," ");
     $("paste").value=["No\t工種\t細目\t金額"].concat(j.items.map(i=>[cell(i.no),cell(i.kind),cell(i.name),Number(i.amount)||0].join("\t"))).join("\n");
     loadPaste();
@@ -556,7 +575,47 @@ async function loadDeki(){
   }catch(e){ setMsg("読み込みエラー: "+e.message,true); }
   btn.disabled=false;
 }
+/* 貼ったデータの番号が、出来高計算表と違う細目の数（まだ出来高を読んでいなければ 0） */
+function noMismatch(){
+  if(!DEKI) return 0;
+  const m={}; for(const i of DEKI.items)(m[i.name]=m[i.name]||new Set()).add(i.no);
+  let c=0; for(const r of ROWS){const s=m[r.name]; if(s&&!s.has(String(r.no).trim())) c++;}
+  return c;
+}
 
+/* ===== 細目をさがす（番号は出来高計算表と同じ） ===== */
+async function itemsLoad(){
+  if(dekiBusy) return;
+  dekiBusy=true; $("sReload").disabled=true; renderItems();
+  try{ await dekiGet(); sErr=""; }catch(e){ sErr="読み込みエラー: "+e.message; }
+  dekiBusy=false; $("sReload").disabled=false;
+  if(mode==="item") renderItems();
+}
+function renderItems(){
+  const terms=$("sq").value.trim().split(/\s+/).filter(Boolean), nt=terms.map(norm);
+  $("clearSq").hidden=!$("sq").value;
+  const meta=$("smeta"); meta.className="msg"+(sErr?" err":"");
+  if(!DEKI){
+    meta.textContent=dekiBusy?"出来高計算表から読み込み中…":sErr||"まだ読み込んでいません。「出来高計算表から読み直す」を押してね";
+    $("slist").innerHTML=""; return;
+  }
+  const pk={}; for(const r of ROWS){const p=pickOf(r); if(p.n) pk[String(r.no).trim()+"|"+r.name]=p.n;}
+  const kOf=i=>{const n=pk[i.no+"|"+i.name]; return n?BYN[n]:null;};
+  const hit=DEKI.items.filter(i=>{
+    if(!nt.length) return true;
+    const k=kOf(i), hay=norm(i.name+" "+i.kind+" "+(k?clean(k.k):""));
+    return nt.every(t=>/^\d+$/.test(t)?i.no===t:hay.includes(t));
+  });
+  meta.textContent=(sErr?sErr+"（前に読んだ内容を出しています） ":"")+`${hit.length} / ${DEKI.items.length}件を表示`+(dekiBusy?"（読み直し中…）":"");
+  if(!hit.length){$("slist").innerHTML=`<div class="empty">条件に一致する細目がありません。検索語を変更してください。</div>`;return;}
+  $("slist").innerHTML=hit.map(i=>{
+    const k=kOf(i);
+    return `<div class="fcard"><button type="button" class="fn" data-copy-no="${esc(i.no)}" aria-label="細目No.${esc(i.no)}をコピー">${esc(i.no)||"—"}<small>コピー</small></button><div class="fb">
+      <div class="fk">${hl(i.name,terms)}</div><div class="fg">${hl(i.kind,terms)} ・ ${yen(i.amount)}</div>
+      ${k?`<div class="fd">略番 ${k.n} ${hl(clean(k.k),terms)}（${esc(k.g)}）</div>`:""}
+    </div></div>`;
+  }).join("");
+}
 /* ===== イベント ===== */
 $("load").onclick=loadPaste;
 $("fromDeki").onclick=loadDeki;
@@ -574,9 +633,14 @@ $("fgSelect").innerHTML='<option value="">すべての工種</option>'+[...new S
 $("fgSelect").onchange=renderFind;
 $("clearFq").onclick=()=>{$("fq").value="";renderFind();$("fq").focus();};
 $("flist").onclick=e=>{const b=e.target.closest('[data-copy-n]');if(b)copy(b.dataset.copyN,`略番 ${b.dataset.copyN} をコピーしました`);};
-const setMode=m=>{mode=m;$("mSort").setAttribute("aria-pressed",String(m==="sort"));$("mFind").setAttribute("aria-pressed",String(m==="find"));renderAll();if(m==="find")$("fq").focus();};
+const setMode=m=>{mode=m;$("mSort").setAttribute("aria-pressed",String(m==="sort"));$("mFind").setAttribute("aria-pressed",String(m==="find"));$("mItem").setAttribute("aria-pressed",String(m==="item"));renderAll();if(m==="find")$("fq").focus();if(m==="item"){$("sq").focus();if(!dekiTried){dekiTried=true;itemsLoad();}}};
 $("mSort").onclick=()=>setMode("sort");
 $("mFind").onclick=()=>setMode("find");
+$("mItem").onclick=()=>setMode("item");
+$("sq").oninput=renderItems;
+$("clearSq").onclick=()=>{$("sq").value="";renderItems();$("sq").focus();};
+$("sReload").onclick=()=>{dekiTried=true;itemsLoad();};
+$("slist").onclick=e=>{const b=e.target.closest("[data-copy-no]");if(b&&b.dataset.copyNo)copy(b.dataset.copyNo,`細目No.${b.dataset.copyNo} をコピーしました`);};
 $("list").onclick=e=>{
   const ok=e.target.closest("[data-ok]"); if(ok){const r=ROWS.find(x=>x.key===ok.dataset.ok); if(r) setPick(r.key,pickOf(r).n); return;}
   const b=e.target.closest("[data-key]"); if(b) openPicker(b.dataset.key);
