@@ -36,7 +36,7 @@
     .reload { flex: none; white-space: nowrap; min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); font-size: 16px; }
 
     .seg { display: grid; gap: 6px; margin-bottom: 10px; }
-    .views { grid-template-columns: repeat(2, 1fr); }
+    .views { grid-template-columns: repeat(3, 1fr); }
     .periods { grid-template-columns: repeat(4, 1fr); margin-bottom: 14px; }
     .seg button {
       min-height: 48px; border-radius: 10px; border: 1px solid var(--line);
@@ -81,6 +81,7 @@
   <div class="seg views" role="group" aria-label="見かた">
     <button type="button" data-view="tool" aria-pressed="true">ツールごと</button>
     <button type="button" data-view="person">人ごと</button>
+    <button type="button" data-view="login">ログイン</button>
   </div>
 
   <div class="seg periods" role="group" aria-label="期間">
@@ -94,7 +95,7 @@
 
   <div id="main" hidden>
     <div class="summary">
-      <div class="tile"><div class="label">開かれた回数</div><div class="value" id="total">0</div></div>
+      <div class="tile"><div class="label" id="totalLabel">開かれた回数</div><div class="value" id="total">0</div></div>
       <div class="tile"><div class="label" id="usedLabel">使われたツール</div><div class="value" id="used">0</div></div>
       <div class="tile"><div class="label">記録した日数</div><div class="value" id="days">0</div></div>
     </div>
@@ -109,7 +110,16 @@
       <div class="zero" id="zeroList"></div>
     </section>
 
-    <p class="note">ページを開いた回数を数えています(再読み込みも1回)。<br>
+    <section class="card" id="histCard" hidden>
+      <h2>ログインの履歴(新しい順)</h2>
+      <div id="histList"></div>
+    </section>
+
+    <p class="note" id="loginNote" hidden>事務所ツールにログインしたとき(IDを入れたとき・新しく登録したとき)を記録しています。<br>
+      一度ログインした端末はしばらくそのまま使えるので、ツールを開くたびには増えません。<br>
+      記録はこの機能を足した日からです。</p>
+
+    <p class="note" id="usageNote">ページを開いた回数を数えています(再読み込みも1回)。<br>
       人がわかるのは事務所ツールにログインした端末だけです。ほかは「ログインなし」にまとめています。<br>
       lock.js を読み込んでいないツール(チャット・翻訳・図面の記号拾い出しなど)は数えていません。</p>
   </div>
@@ -173,9 +183,97 @@
     return shown.join('・');
   }
 
+  var HOW = { 'ID': 'IDを入力', 'URL': 'ログイン用URL', '登録': '新しく登録' };
+
+  // '2026-12-09 14:05' → '12/9 14:05'
+  function shortTime(s) {
+    var m = String(s).match(/^\d{4}-(\d{2})-(\d{2})\s+(\d{1,2}:\d{2})/);
+    return m ? Number(m[1]) + '/' + Number(m[2]) + ' ' + m[3] : String(s);
+  }
+
+  function note(text) {
+    var p = document.createElement('p');
+    p.className = 'note';
+    p.style.padding = '8px 0 12px';
+    p.textContent = text;
+    return p;
+  }
+
+  // ログインの見かた。l = [日時, 人, 方法](古い順)
+  function renderLogin(from) {
+    var list = document.getElementById('list');
+    var hist = document.getElementById('histList');
+    list.textContent = '';
+    hist.textContent = '';
+    var ready = Array.isArray(data.logins);
+    var rows = (data.logins || []).filter(function (l) { return !from || String(l[0]).slice(0, 10) >= from; });
+    var by = {}, daySet = {};
+    rows.forEach(function (l) {
+      var k = l[1] || '';
+      if (!by[k]) by[k] = { total: 0, last: '' };
+      by[k].total++;
+      if (String(l[0]) > by[k].last) by[k].last = String(l[0]);
+      daySet[String(l[0]).slice(0, 10)] = true;
+    });
+    var keys = Object.keys(by).sort(function (a, b) { return by[b].last.localeCompare(by[a].last); });
+
+    document.getElementById('totalLabel').textContent = 'ログインの回数';
+    document.getElementById('total').textContent = rows.length.toLocaleString();
+    document.getElementById('usedLabel').textContent = 'ログインした人';
+    document.getElementById('used').textContent = keys.length;
+    document.getElementById('days').textContent = Object.keys(daySet).length;
+    document.getElementById('listTitle').textContent = '最後にログインした順';
+
+    if (!ready) list.appendChild(note('ログインの記録がまだ届いていません。GASを新しいバージョンにデプロイすると出ます。'));
+    else if (!keys.length) list.appendChild(note('この期間のログインはまだありません。'));
+    keys.forEach(function (k, i) {
+      var row = document.createElement('div'); row.className = 'row';
+      var head = document.createElement('div'); head.className = 'rowHead';
+      var rank = document.createElement('span'); rank.className = 'rank'; rank.textContent = (i + 1) + '.';
+      var name = document.createElement('span'); name.className = 'name'; name.textContent = personName(k);
+      var count = document.createElement('span'); count.className = 'count'; count.textContent = by[k].total.toLocaleString() + '回';
+      head.appendChild(rank); head.appendChild(name); head.appendChild(count);
+      var detail = document.createElement('div'); detail.className = 'detail';
+      detail.textContent = '最後のログイン ' + shortTime(by[k].last);
+      row.appendChild(head); row.appendChild(detail);
+      list.appendChild(row);
+    });
+
+    // 履歴は新しい順に200件まで
+    var recent = rows.slice().reverse();
+    recent.slice(0, 200).forEach(function (l) {
+      var row = document.createElement('div'); row.className = 'row';
+      var head = document.createElement('div'); head.className = 'rowHead';
+      var name = document.createElement('span'); name.className = 'name'; name.textContent = personName(l[1] || '');
+      var when = document.createElement('span'); when.className = 'count'; when.textContent = shortTime(l[0]);
+      head.appendChild(name); head.appendChild(when);
+      row.appendChild(head);
+      if (l[2]) {
+        var how = document.createElement('div'); how.className = 'detail'; how.style.marginLeft = '0';
+        how.textContent = HOW[l[2]] || l[2];
+        row.appendChild(how);
+      }
+      hist.appendChild(row);
+    });
+    if (recent.length > 200) hist.appendChild(note('ほか ' + (recent.length - 200) + ' 件'));
+    document.getElementById('histCard').hidden = !recent.length;
+  }
+
   function render() {
     if (!data) return;
     var from = days > 0 ? daysBefore(data.today, days - 1) : '';
+    var isLogin = view === 'login';
+    document.getElementById('loginNote').hidden = !isLogin;
+    document.getElementById('usageNote').hidden = isLogin;
+    if (isLogin) {
+      renderLogin(from);
+      document.getElementById('zeroCard').hidden = true;
+      statusEl.hidden = true;
+      mainEl.hidden = false;
+      return;
+    }
+    document.getElementById('histCard').hidden = true;
+    document.getElementById('totalLabel').textContent = '開かれた回数';
     var rows = data.rows.filter(function (r) { return !from || r[0] >= from; });
     var total = 0, daySet = {};
     rows.forEach(function (r) { total += r[2]; daySet[r[0]] = true; });
