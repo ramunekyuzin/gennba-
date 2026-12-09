@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<script src="lock.js"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#142c43" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b1019" media="(prefers-color-scheme: dark)">
+<title>残土搬出量集計</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef3f7;--card:#ffffff;--ink:#183148;--muted:#5b6e82;--line:#d1dce6;--navy:#142c43;--accent:#b9eddc;--focus:#4aa9df;--ok:#1f7a5c;--ng:#b3261e;--field:#ffffff;--soft:#f3f7fa}
+@media (prefers-color-scheme: dark){:root{--bg:#0b1019;--card:#151d2a;--ink:#e3eaf2;--muted:#9aabbd;--line:#2c3a4d;--navy:#0f1a29;--accent:#7fd6bb;--ok:#6fd3a8;--ng:#ff8a80;--field:#0f1622;--soft:#1a2433}}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif;color:var(--ink);background:var(--bg);font-size:16px;line-height:1.6}
+.topbar{background:var(--navy);color:#fff;padding:20px max(18px,env(safe-area-inset-left))}
+.topbar .inner{max-width:720px;margin:auto}
+.eyebrow{font-size:12px;font-weight:700;letter-spacing:.18em;color:var(--accent);margin-bottom:4px}
+h1{font-size:22px;margin:0;letter-spacing:.06em}
+h2{font-size:18px;margin:0 0 14px}
+main{max-width:720px;margin:auto;padding:18px 16px max(24px,env(safe-area-inset-bottom))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px 18px;margin-bottom:16px}
+.field{margin-bottom:18px}
+.label{display:block;font-weight:700;margin-bottom:8px}
+.hint{font-size:14px;color:var(--muted);margin:0 0 8px}
+input[type=text],input[type=date],input[type=number],select{width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:10px;padding:12px;min-height:50px}
+input:focus-visible,button:focus-visible,select:focus-visible,.choice input:focus-visible+span,summary:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.choices{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.choice{display:block;cursor:pointer}
+.choice input{position:absolute;opacity:0;pointer-events:none}
+.choice span{display:flex;flex-direction:column;justify-content:center;min-height:56px;padding:10px 14px;border:2px solid var(--line);border-radius:10px;background:var(--field)}
+.choice small{font-size:14px;color:var(--muted);font-weight:400}
+.choice input:checked+span{border-color:var(--focus);font-weight:700}
+.stepper{display:grid;grid-template-columns:56px 1fr 56px;gap:8px}
+.stepper input{text-align:center;font-size:20px;font-weight:700}
+.sbtn{min-height:50px;font:inherit;font-size:24px;font-weight:700;border-radius:10px;border:1px solid var(--line);background:var(--soft);color:var(--ink);cursor:pointer}
+.subtotal{background:var(--soft);border-radius:10px;padding:12px 14px;margin-bottom:16px;font-size:17px}
+.subtotal b{font-size:20px}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:54px;font:inherit;font-size:17px;font-weight:700;border-radius:12px;border:0;background:var(--navy);color:#fff;cursor:pointer}
+@media (prefers-color-scheme: dark){.btn{background:#2b6c8f}}
+.btn:disabled{opacity:.6;cursor:wait}
+.btn.sub{background:var(--soft);color:var(--ink);border:1px solid var(--line)}
+.msg{min-height:1.6em;margin:12px 0 0;font-weight:700}
+.msg.ok{color:var(--ok)}
+.msg.ng{color:var(--ng)}
+.calnav{display:grid;grid-template-columns:56px 1fr 56px;gap:8px;align-items:center;margin-bottom:10px}
+.calnav span{text-align:center;font-weight:700;font-size:18px}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;margin-bottom:12px}
+.cal .wd{text-align:center;font-size:16px;color:var(--muted);font-weight:700;padding:2px 0}
+.cal .wd.sun,.cell.sun .dn{color:var(--ng)}
+.cal .wd.sat,.cell.sat .dn{color:var(--focus)}
+.cell{min-width:0;min-height:58px;padding:4px 2px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);font:inherit;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;cursor:pointer}
+.cell.blank{visibility:hidden}
+.cell .dn{font-size:16px;line-height:1.3}
+.cell .v{font-size:16px;font-weight:700;color:var(--ok);line-height:1.4;letter-spacing:-.02em}
+.cell.today{border-color:var(--ink)}
+.cell.sel{border:2px solid var(--focus);background:var(--soft)}
+.total{display:flex;justify-content:space-between;align-items:baseline;border-top:2px solid var(--line);padding-top:12px;margin-top:4px;font-weight:700}
+.total b{font-size:22px}
+.day{border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:14px;background:var(--field)}
+.day-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
+.day-head .d{font-weight:700;font-size:17px}
+.day-head .sum{font-weight:700;font-size:20px;color:var(--ok)}
+.recrow{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
+.khead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:12px;padding:8px 12px;border-radius:8px;background:var(--soft);font-weight:700;font-size:17px}
+.khead .ks{color:var(--ok)}
+.vhead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:10px 0 4px;font-weight:700}
+.vhead .vs{color:var(--ok)}
+.mvend{margin-top:8px}
+.mvend .mh{font-size:14px;color:var(--muted);font-weight:700;margin:12px 0 2px}
+.mvend .vrow{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid var(--line);font-size:16px}
+.mvend .vrow b{white-space:nowrap}
+.del{min-height:44px;min-width:64px;font:inherit;font-size:16px;border-radius:10px;border:1px solid var(--ng);background:transparent;color:var(--ng);cursor:pointer}
+.empty{color:var(--muted);text-align:center;padding:16px 0;margin:0}
+.setrow input{min-width:0}
+.setrow{display:grid;grid-template-columns:1fr 110px 64px;gap:8px;margin-bottom:10px;align-items:center}
+.sethead{display:grid;grid-template-columns:1fr 110px 64px;gap:8px;font-size:14px;color:var(--muted);font-weight:700;margin-bottom:6px}
+.btns{display:grid;gap:10px;margin-top:6px}
+details.settings>summary{cursor:pointer;font-weight:700;font-size:18px;min-height:44px;display:flex;align-items:center;list-style:none}
+details.settings>summary::-webkit-details-marker{display:none}
+details.settings>summary::before{content:"▶";font-size:13px;margin-right:8px;transition:transform .15s}
+details.settings[open]>summary::before{transform:rotate(90deg)}
+details.settings[open]>summary{margin-bottom:12px}
+.sechead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
+.sechead h2{margin:0}
+.reload{min-height:44px;min-width:76px;font:inherit;font-size:16px;font-weight:700;border-radius:10px;border:1px solid var(--line);background:var(--soft);color:var(--ink);cursor:pointer;padding:0 14px}
+.reload:disabled{opacity:.6;cursor:wait}
+#reloadMsg{margin:0 0 6px;min-height:0}
+.range{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px;align-items:center;margin-bottom:14px}
+.range input{min-width:0;padding:12px 8px}
+.pdfbox{border-top:1px solid var(--line);margin-top:12px;padding-top:14px}
+.pdfbox .btn{margin-top:10px}
+.mt{margin-top:12px}
+#printSheet{display:none}
+@media(min-width:600px){.choices{grid-template-columns:1fr 1fr 1fr}}
+@page{size:A4 portrait;margin:15mm}
+@media print{
+  html,body{background:#fff;color:#000;color-scheme:light}
+  body>*:not(#printSheet){display:none!important}
+  #printSheet{display:block;color:#000;font-size:12pt}
+  .ps-title{font-size:18pt;font-weight:700;text-align:center;margin:0 0 4mm;letter-spacing:.1em}
+  .ps-date{text-align:center;font-size:13pt;margin:0 0 8mm}
+  .ps-genba{font-size:13pt;border-bottom:1px solid #000;padding-bottom:2mm;margin:0 0 6mm}
+  .ps-table{width:100%;border-collapse:collapse}
+  .ps-table th,.ps-table td{border:1px solid #000;padding:3mm 2mm}
+  .ps-table th{white-space:nowrap;background:#eee;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .ps-table td.n{text-align:right;white-space:nowrap}
+  .ps-sum{margin:6mm 0 0 auto;border-collapse:collapse;min-width:60%}
+  .ps-sum th,.ps-sum td{border:1px solid #000;padding:3mm 4mm;font-size:13pt}
+  .ps-sum th{text-align:left;font-weight:700}
+  .ps-sum td{text-align:right;font-weight:700;white-space:nowrap}
+  .ps-day{margin:0 0 7mm}
+  .ps-day h2{font-size:13pt;margin:0 0 2mm;break-after:avoid}
+  .ps-kubun{font-size:13pt;font-weight:700;margin:5mm 0 1.5mm;padding:1.5mm 2mm;border:1px solid #000;break-after:avoid}
+  .ps-ksum{text-align:right;font-weight:700;margin:1.5mm 0 0}
+  .ps-vendor{font-size:12pt;font-weight:700;margin:4mm 0 1.5mm;break-after:avoid}
+  .ps-vsum{text-align:right;margin:1.5mm 0 0}
+  .ps-day .ps-table th,.ps-day .ps-table td{padding:2mm}
+  .ps-daysum{text-align:right;font-weight:700;margin:2mm 0 0;border-top:1px solid #000;padding-top:1.5mm}
+}
+</style>
+</head>
+<body>
+<header class="topbar"><div class="inner"><div class="eyebrow">SURPLUS SOIL LOG</div><h1>残土搬出量集計</h1></div></header>
+<main>
+  <section class="card" aria-labelledby="inTitle">
+    <h2 id="inTitle">入力</h2>
+    <form id="form" novalidate>
+      <div class="field">
+        <label class="label" for="date">日付</label>
+        <input type="date" id="date">
+      </div>
+      <div class="field" role="radiogroup" aria-labelledby="kubunLabel">
+        <span class="label" id="kubunLabel">区分</span>
+        <div class="choices" id="kubuns"></div>
+      </div>
+      <div class="field">
+        <label class="label" for="vendor">業者</label>
+        <p class="hint">前に入れた業者は候補に出ます</p>
+        <input type="text" id="vendor" list="vendorList" maxlength="40" placeholder="例：〇〇運輸" autocomplete="off">
+        <datalist id="vendorList"></datalist>
+      </div>
+      <div class="field" role="radiogroup" aria-labelledby="sizeLabel">
+        <span class="label" id="sizeLabel">車格</span>
+        <div class="choices" id="sizes"><p class="empty">読み込み中…</p></div>
+      </div>
+      <div class="field">
+        <label class="label" for="count">台数</label>
+        <div class="stepper">
+          <button type="button" class="sbtn" id="minus" aria-label="1台減らす">−</button>
+          <input type="number" id="count" inputmode="numeric" min="1" step="1" value="1">
+          <button type="button" class="sbtn" id="plus" aria-label="1台増やす">＋</button>
+        </div>
+      </div>
+      <div class="field">
+        <label class="label" for="trips">回転数</label>
+        <p class="hint">1台が何回運んだか</p>
+        <div class="stepper">
+          <button type="button" class="sbtn" id="tripMinus" aria-label="1回減らす">−</button>
+          <input type="number" id="trips" inputmode="numeric" min="1" step="1" value="1">
+          <button type="button" class="sbtn" id="tripPlus" aria-label="1回増やす">＋</button>
+        </div>
+      </div>
+      <div class="subtotal" id="subtotal" aria-live="polite">車格を選んでください</div>
+      <button class="btn" id="send" type="submit">登録</button>
+      <p class="msg" id="msg" role="status" aria-live="polite"></p>
+    </form>
+  </section>
+
+  <section class="card" aria-labelledby="sumTitle">
+    <div class="sechead">
+      <h2 id="sumTitle">カレンダー</h2>
+      <button type="button" class="reload" id="reload">更新</button>
+    </div>
+    <p class="msg" id="reloadMsg" role="status" aria-live="polite"></p>
+    <div class="calnav">
+      <button type="button" class="sbtn" id="prevM" aria-label="前の月">◀</button>
+      <span id="monthLabel"></span>
+      <button type="button" class="sbtn" id="nextM" aria-label="次の月">▶</button>
+    </div>
+    <div class="cal" id="cal"></div>
+    <div class="total"><span id="totalLabel">月の合計</span><span><b id="grand">0</b> ㎥</span></div>
+    <div class="mvend" id="monthSums"></div>
+    <div id="detail"></div>
+    <p class="msg" id="listMsg" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="card" aria-labelledby="rangeTitle">
+    <h2 id="rangeTitle">期間のPDF</h2>
+    <p class="hint">始めの日と終わりの日を選ぶと、その間の記録を日ごとにまとめたPDFを作ります。区分や業者を選ぶと、それだけのPDFになります。</p>
+    <div class="range">
+      <input type="date" id="rangeFrom" aria-label="始めの日">
+      <span>〜</span>
+      <input type="date" id="rangeTo" aria-label="終わりの日">
+    </div>
+    <label class="label" for="genbaRange">現場名（PDFに入ります）</label>
+    <input type="text" id="genbaRange" maxlength="60" placeholder="例：〇〇線 道路改良工事">
+    <label class="label mt" for="rangeKubun">区分</label>
+    <select id="rangeKubun"></select>
+    <label class="label mt" for="rangeVendor">業者</label>
+    <select id="rangeVendor"></select>
+    <button type="button" class="btn mt" id="rangePdfBtn">期間のPDFを作る</button>
+    <p class="msg" id="rangeMsg" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="card">
+    <details class="settings" id="settings">
+      <summary>積載量の設定</summary>
+      <p class="hint">車格ごとの1台あたりの積載量（㎥）です。一度入れたら全員共通で使われます。変えても、もう登録した記録の量は変わりません。</p>
+      <div class="sethead"><span>車格</span><span>積載量(㎥)</span><span></span></div>
+      <div id="setRows"></div>
+      <div class="btns">
+        <button type="button" class="btn sub" id="addSize">＋ 車格を追加</button>
+        <button type="button" class="btn" id="saveSet">設定を保存</button>
+      </div>
+      <p class="msg" id="setMsg" role="status" aria-live="polite"></p>
+    </details>
+  </section>
+</main>
+<div id="printSheet"></div>
+<script>
+// ============================================
+// GASのWebアプリURL(デプロイしたらここに貼る)
+// ============================================
+const GAS_URL = "https://script.google.com/macros/s/AKfycbx3FWXG9r9TdtAS75eRy0_2gNGrWO2Zpsh5fhpWh-T6IzAsgwyP__2vIwK8xhvz1vlMhg/exec";
+
+const $ = (id) => document.getElementById(id);
+let sizes = [];    // [{name, load}]
+let records = [];  // [{id, date, kubun, vendor, size, load, count, trips, total}]
+
+function esc(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function num(n){ return String(Math.round(Number(n) * 100) / 100); }
+function ymd(d){ return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+function jpDate(s){
+  const [y, m, d] = s.split("-").map(Number);
+  const w = "日月火水木金土"[new Date(y, m - 1, d).getDay()];
+  return m + "/" + d + "（" + w + "）";
+}
+function setMsg(el, text, kind){ el.textContent = text; el.className = "msg" + (kind ? " " + kind : ""); }
+function sumOf(recs){ return recs.reduce((a, r) => a + Number(r.total), 0); }
+function load(key){ try { return localStorage.getItem(key) || ""; } catch (e) { return ""; } }
+function save(key, v){ try { localStorage.setItem(key, v); } catch (e) { /* 使えなくてもOK */ } }
+function fileSafe(s){ return s.replace(/[\\/:*?"<>|\s]+/g, "_"); }
+
+// ---------- 区分 ----------
+const KUBUN = ["本体", "発電機", "外構先行掘削"];
+const NO_KUBUN = "区分なし";
+function kName(r){ return String(r.kubun || "").trim() || NO_KUBUN; }
+// 決まった3つを先に、シートに手で入れた別の区分があれば後ろに並べる
+function kubunNames(){
+  const extra = [...new Set(records.map(kName))].filter(k => !KUBUN.includes(k));
+  return KUBUN.concat(extra);
+}
+// 記録を区分ごとに分ける → [[区分, 記録の配列], ...]
+function byKubun(recs){
+  const g = {};
+  recs.forEach(r => (g[kName(r)] = g[kName(r)] || []).push(r));
+  return kubunNames().filter(k => g[k]).map(k => [k, g[k]]);
+}
+function renderKubuns(){
+  const keep = load("zando_kubun");
+  $("kubuns").innerHTML = KUBUN.map(k =>
+    '<label class="choice"><input type="radio" name="kubun" value="' + esc(k) + '"' + (keep === k ? " checked" : "") + '><span>' + esc(k) + '</span></label>').join("");
+}
+function currentKubun(){ return (document.querySelector('input[name="kubun"]:checked') || {}).value || ""; }
+
+// ---------- 業者 ----------
+const NO_VENDOR = "業者未入力";
+function vName(r){ return String(r.vendor || "").trim() || NO_VENDOR; }
+function vendorNames(){
+  const set = new Set(records.map(vName));
+  const list = [...set].filter(v => v !== NO_VENDOR).sort((a, b) => a.localeCompare(b, "ja"));
+  if (set.has(NO_VENDOR)) list.push(NO_VENDOR);
+  return list;
+}
+// 記録を業者ごとに分ける → [[業者名, 記録の配列], ...]
+function byVendor(recs){
+  const g = {};
+  recs.forEach(r => (g[vName(r)] = g[vName(r)] || []).push(r));
+  return vendorNames().filter(v => g[v]).map(v => [v, g[v]]);
+}
+// k・v を選んでいればその区分・その業者だけにする(""は全部)
+function pick(recs, k, v){ return recs.filter(r => (!k || kName(r) === k) && (!v || vName(r) === v)); }
+// <select> に「全部」と名前を並べる(選んでいたものは残す)
+function fillSelect(sel, allLabel, names, keep){
+  sel.textContent = "";
+  [["", allLabel]].concat(names.map(n => [n, n])).forEach(([val, text]) => {
+    const o = document.createElement("option");
+    o.value = val; o.textContent = text;
+    sel.appendChild(o);
+  });
+  sel.value = names.includes(keep) ? keep : "";
+}
+const ALL_K = "全区分（区分ごとに分ける）", ALL_V = "全業者（業者ごとに分ける）";
+function renderLists(){
+  const dl = $("vendorList");
+  dl.textContent = "";
+  vendorNames().filter(v => v !== NO_VENDOR).forEach(v => { const o = document.createElement("option"); o.value = v; dl.appendChild(o); });
+  fillSelect($("rangeKubun"), ALL_K, kubunNames(), $("rangeKubun").value);
+  fillSelect($("rangeVendor"), ALL_V, vendorNames(), $("rangeVendor").value);
+}
+
+async function api(body){
+  if (!GAS_URL) throw new Error("送信先(GAS_URL)が未設定です");
+  const r = await fetch(GAS_URL, { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify(body) });
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error || "エラー");
+  return j.result;
+}
+
+// ---------- 入力 ----------
+function renderSizes(){
+  const keep = (document.querySelector('input[name="size"]:checked') || {}).value;
+  $("sizes").innerHTML = sizes.length
+    ? sizes.map((s, i) => '<label class="choice"><input type="radio" name="size" value="' + esc(s.name) + '"' + ((keep ? keep === s.name : i === 0) ? " checked" : "") + '><span>' + esc(s.name) + '<small>1台 ' + num(s.load) + '㎥</small></span></label>').join("")
+    : '<p class="empty">下の「積載量の設定」で車格を登録してください</p>';
+  updateSubtotal();
+}
+function currentSize(){
+  const v = (document.querySelector('input[name="size"]:checked') || {}).value;
+  return sizes.find(s => s.name === v);
+}
+function currentCount(){ return Math.floor(Number($("count").value)); }
+function currentTrips(){ return Math.floor(Number($("trips").value)); }
+function updateSubtotal(){
+  const s = currentSize(), c = currentCount(), t = currentTrips();
+  $("subtotal").innerHTML = (s && c > 0 && t > 0)
+    ? esc(s.name) + " " + num(s.load) + "㎥ × " + c + "台 × " + t + "回 ＝ <b>" + num(s.load * c * t) + "</b> ㎥"
+    : "車格・台数・回転数を入れてください";
+}
+$("sizes").addEventListener("change", updateSubtotal);
+$("count").addEventListener("input", updateSubtotal);
+$("trips").addEventListener("input", updateSubtotal);
+$("minus").addEventListener("click", () => { $("count").value = Math.max(1, currentCount() - 1 || 1); updateSubtotal(); });
+$("plus").addEventListener("click", () => { $("count").value = Math.max(0, currentCount() || 0) + 1; updateSubtotal(); });
+$("tripMinus").addEventListener("click", () => { $("trips").value = Math.max(1, currentTrips() - 1 || 1); updateSubtotal(); });
+$("tripPlus").addEventListener("click", () => { $("trips").value = Math.max(0, currentTrips() || 0) + 1; updateSubtotal(); });
+
+$("form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const s = currentSize(), c = currentCount(), t = currentTrips(), date = $("date").value, vendor = $("vendor").value.trim(), kubun = currentKubun();
+  if (!date)        return setMsg($("msg"), "日付を入れてください", "ng");
+  if (!kubun)       return setMsg($("msg"), "区分を選んでください", "ng");
+  if (!vendor)      return setMsg($("msg"), "業者を入れてください", "ng");
+  if (!s)           return setMsg($("msg"), "車格を選んでください", "ng");
+  if (!(c > 0))     return setMsg($("msg"), "台数は1以上で入れてください", "ng");
+  if (!(t > 0))     return setMsg($("msg"), "回転数は1以上で入れてください", "ng");
+  $("send").disabled = true; $("send").textContent = "登録中…"; setMsg($("msg"), "");
+  try {
+    const rec = await api({ action: "add", data: { date: date, kubun: kubun, vendor: vendor, size: s.name, count: c, trips: t } });
+    records.push(rec);
+    save("zando_vendor", vendor); save("zando_kubun", kubun); renderLists();
+    const [y, m] = date.split("-").map(Number);
+    viewY = y; viewM = m - 1; selDate = date;
+    renderDays();
+    setMsg($("msg"), jpDate(date) + " " + kubun + " " + vendor + " " + s.name + " " + c + "台×" + t + "回（" + num(rec.total) + "㎥）を登録しました", "ok");
+    $("count").value = 1; $("trips").value = 1; updateSubtotal();
+  } catch (err) {
+    setMsg($("msg"), "登録できませんでした: " + err.message, "ng");
+  } finally {
+    $("send").disabled = false; $("send").textContent = "登録";
+  }
+});
+
+// ---------- カレンダー ----------
+let viewY, viewM;   // 表示中の年・月(月は0始まり)
+let selDate = "";   // タップした日 yyyy-MM-dd
+
+function dayTotals(){
+  const t = {};
+  records.forEach(r => { t[r.date] = (t[r.date] || 0) + Number(r.total); });
+  return t;
+}
+function sumRows(groups){
+  return groups.map(([name, rs]) => '<div class="vrow"><span>' + esc(name) + '</span><b>' + num(sumOf(rs)) + ' ㎥</b></div>').join("");
+}
+function renderDays(){
+  const totals = dayTotals();
+  const today = ymd(new Date());
+  const first = new Date(viewY, viewM, 1).getDay();
+  const last = new Date(viewY, viewM + 1, 0).getDate();
+  $("monthLabel").textContent = viewY + "年" + (viewM + 1) + "月";
+  $("totalLabel").textContent = (viewM + 1) + "月の合計";
+  let html = "日月火水木金土".split("").map((w, i) => '<div class="wd' + (i === 0 ? " sun" : i === 6 ? " sat" : "") + '">' + w + '</div>').join("");
+  for (let i = 0; i < first; i++) html += '<div class="cell blank"></div>';
+  let month = 0;
+  for (let d = 1; d <= last; d++) {
+    const key = ymd(new Date(viewY, viewM, d));
+    const w = (first + d - 1) % 7;
+    const v = totals[key];
+    if (v) month += v;
+    html += '<button type="button" class="cell' + (w === 0 ? " sun" : w === 6 ? " sat" : "") + (key === today ? " today" : "") + (key === selDate ? " sel" : "") +
+      '" data-date="' + key + '" aria-label="' + jpDate(key) + (v ? " " + num(v) + "立米" : " 記録なし") + '"><span class="dn">' + d + '</span>' +
+      (v ? '<span class="v">' + num(v) + '</span>' : "") + '</button>';
+  }
+  $("cal").innerHTML = html;
+  $("grand").textContent = num(month);
+  // 月の合計を、区分ごと・業者ごとに出す
+  const mKey = viewY + "-" + String(viewM + 1).padStart(2, "0") + "-";
+  const mRecs = records.filter(r => r.date.startsWith(mKey));
+  $("monthSums").innerHTML = mRecs.length
+    ? '<p class="mh">区分ごと</p>' + sumRows(byKubun(mRecs)) + '<p class="mh">業者ごと</p>' + sumRows(byVendor(mRecs))
+    : "";
+  renderDetail();
+}
+let dayKubun = "", dayVendor = "";   // この日のPDFで選んでいる区分・業者(""は全部)
+function renderDetail(){
+  if (!selDate) { $("detail").innerHTML = ""; return; }
+  const recs = records.filter(r => r.date === selDate);
+  $("detail").innerHTML = '<div class="day"><div class="day-head"><span class="d">' + jpDate(selDate) + '</span><span class="sum">' + num(sumOf(recs)) + ' ㎥</span></div>' +
+    (recs.length
+      ? byKubun(recs).map(([k, krs]) =>
+          '<div class="khead"><span>' + esc(k) + '</span><span class="ks">' + num(sumOf(krs)) + ' ㎥</span></div>' +
+          byVendor(krs).map(([v, rs]) =>
+            '<div class="vhead"><span>' + esc(v) + '</span><span class="vs">' + num(sumOf(rs)) + ' ㎥</span></div>' +
+            rs.map(r => '<div class="recrow"><span>' + esc(r.size) + ' × ' + num(r.count) + '台 × ' + num(r.trips) + '回 ＝ ' + num(r.total) + '㎥</span><button type="button" class="del" data-id="' + esc(r.id) + '">削除</button></div>').join("")
+          ).join("")
+        ).join("")
+      : '<p class="empty">この日の記録はありません</p>') +
+    (recs.length
+      ? '<div class="pdfbox"><label class="label" for="genbaName">現場名（PDFに入ります）</label>' +
+        '<input type="text" id="genbaName" maxlength="60" placeholder="例：〇〇線 道路改良工事" value="' + esc(load("zando_genba")) + '">' +
+        '<label class="label mt" for="pdfKubun">区分</label><select id="pdfKubun"></select>' +
+        '<label class="label mt" for="pdfVendor">業者</label><select id="pdfVendor"></select>' +
+        '<button type="button" class="btn" id="pdfBtn">この日のPDFを作る</button></div>'
+      : "") +
+    '</div>';
+  if ($("pdfKubun")) {
+    // この日にある区分・業者だけ選べるようにする
+    fillSelect($("pdfKubun"), ALL_K, byKubun(recs).map(g => g[0]), dayKubun);
+    fillSelect($("pdfVendor"), ALL_V, byVendor(recs).map(g => g[0]), dayVendor);
+  }
+}
+$("detail").addEventListener("change", (e) => {
+  if (e.target.id === "pdfKubun") dayKubun = e.target.value;
+  if (e.target.id === "pdfVendor") dayVendor = e.target.value;
+});
+
+// ---------- PDF(印刷 → PDFとして保存) ----------
+// 現場名はこの端末にだけ覚えておく
+$("detail").addEventListener("input", (e) => { if (e.target.id === "genbaName") save("zando_genba", e.target.value.trim()); });
+
+function fullDate(date){ return date.slice(0, 4) + "年" + jpDate(date).replace("/", "月").replace("（", "日（"); }
+function psTable(recs){
+  return '<table class="ps-table"><thead><tr><th>車格</th><th>積載量</th><th>台数</th><th>回転数</th><th>量</th></tr></thead><tbody>' +
+    recs.map(r => '<tr><td>' + esc(r.size) + '</td><td class="n">' + num(r.load) + '㎥</td><td class="n">' + num(r.count) + '台</td><td class="n">' + num(r.trips) + '回</td><td class="n">' + num(r.total) + '㎥</td></tr>').join("") +
+    '</tbody></table>';
+}
+// 業者を1つ選んだときは表だけ、全業者のときは業者ごとに見出し・表・小計を分ける
+function psVendorTables(recs, v){
+  if (v) return psTable(recs);
+  return byVendor(recs).map(([name, rs]) =>
+    '<p class="ps-vendor">業者：' + esc(name) + '</p>' + psTable(rs) +
+    '<p class="ps-vsum">' + esc(name) + ' 小計　' + num(sumOf(rs)) + '㎥</p>').join("");
+}
+// 区分を1つ選んだときはそのまま、全区分のときは区分ごとに見出し・表・小計を分ける
+function psBlocks(recs, k, v){
+  if (k) return psVendorTables(recs, v);
+  return byKubun(recs).map(([name, rs]) =>
+    '<p class="ps-kubun">区分：' + esc(name) + '</p>' + psVendorTables(rs, v) +
+    '<p class="ps-ksum">' + esc(name) + ' 小計　' + num(sumOf(rs)) + '㎥</p>').join("");
+}
+// 全部のとき、合計の表に区分ごと・業者ごとの合計を足す
+function groupSumRows(groups, label){
+  if (groups.length < 2) return "";
+  return groups.map(([name, rs]) => '<tr><th>' + label + '（' + esc(name) + '）</th><td>' + num(sumOf(rs)) + '㎥</td></tr>').join("");
+}
+// 月の合計: その月の1日から、その月の中で last までの合計(k・v を選んでいればそれだけ)
+function monthSumRow(last, k, v){
+  const [, m, d] = last.split("-").map(Number);
+  const start = last.slice(0, 8) + "01";
+  const sum = sumOf(pick(records.filter(r => r.date >= start && r.date <= last), k, v));
+  return '<tr><th>' + m + '月の合計（' + m + '/1〜' + m + '/' + d + '）</th><td>' + num(sum) + '㎥</td></tr>';
+}
+function headLines(genba, k, v){
+  return (genba ? '<p class="ps-genba">現場名：' + esc(genba) + '</p>' : "") +
+    (k ? '<p class="ps-genba">区分：' + esc(k) + '</p>' : "") +
+    (v ? '<p class="ps-genba">業者：' + esc(v) + '</p>' : "");
+}
+function fileName(k, v, tail){ return "残土搬出量_" + (k ? fileSafe(k) + "_" : "") + (v ? fileSafe(v) + "_" : "") + tail; }
+function printSheet(html, name){
+  $("printSheet").innerHTML = html;
+  // 保存するときのファイル名になる
+  const title = document.title;
+  document.title = name;
+  setTimeout(() => { window.print(); document.title = title; }, 300);
+}
+
+function makePdf(date){
+  const k = $("pdfKubun") ? $("pdfKubun").value : "", v = $("pdfVendor") ? $("pdfVendor").value : "";
+  const recs = pick(records.filter(r => r.date === date), k, v);
+  if (!recs.length) return setMsg($("listMsg"), "その区分と業者の組み合わせの記録は、この日にありません", "ng");
+  setMsg($("listMsg"), "");
+  const genba = ($("genbaName") ? $("genbaName").value.trim() : load("zando_genba"));
+  printSheet(
+    '<h1 class="ps-title">残土搬出量</h1>' +
+    '<p class="ps-date">' + fullDate(date) + '</p>' +
+    headLines(genba, k, v) +
+    psBlocks(recs, k, v) +
+    '<table class="ps-sum"><tr><th>日の合計</th><td>' + num(sumOf(recs)) + '㎥</td></tr>' + monthSumRow(date, k, v) + '</table>',
+    fileName(k, v, date));
+}
+$("detail").addEventListener("click", (e) => { if (e.target.id === "pdfBtn") makePdf(selDate); });
+
+function makeRangePdf(){
+  const from = $("rangeFrom").value, to = $("rangeTo").value;
+  if (!from || !to) return setMsg($("rangeMsg"), "始めの日と終わりの日を選んでください", "ng");
+  if (from > to)    return setMsg($("rangeMsg"), "終わりの日が始めの日より前になっています", "ng");
+  const k = $("rangeKubun").value, v = $("rangeVendor").value;
+  const recs = pick(records.filter(r => r.date >= from && r.date <= to), k, v);
+  if (!recs.length) return setMsg($("rangeMsg"), "この期間の記録はありません", "ng");
+  setMsg($("rangeMsg"), "");
+  const byDay = {};
+  recs.forEach(r => (byDay[r.date] = byDay[r.date] || []).push(r));
+  const dates = Object.keys(byDay).sort();
+  // 月ごとの合計は、期間の中でその月の最後の日まで
+  const monthLast = {};
+  dates.forEach(d => { const m = d.slice(0, 7); monthLast[m] = (to.slice(0, 7) === m) ? to : d.slice(0, 8) + String(new Date(Number(d.slice(0, 4)), Number(d.slice(5, 7)), 0).getDate()).padStart(2, "0"); });
+  printSheet(
+    '<h1 class="ps-title">残土搬出量</h1>' +
+    '<p class="ps-date">' + fullDate(from) + ' 〜 ' + fullDate(to) + '</p>' +
+    headLines($("genbaRange").value.trim(), k, v) +
+    dates.map(d => '<div class="ps-day"><h2>' + fullDate(d) + '</h2>' + psBlocks(byDay[d], k, v) +
+      '<p class="ps-daysum">日の合計　' + num(sumOf(byDay[d])) + '㎥</p></div>').join("") +
+    '<table class="ps-sum"><tr><th>期間の合計（' + dates.length + '日分）</th><td>' + num(sumOf(recs)) + '㎥</td></tr>' +
+    (k ? "" : groupSumRows(byKubun(recs), "期間の合計")) +
+    (v ? "" : groupSumRows(byVendor(recs), "期間の合計")) +
+    Object.keys(monthLast).sort().map(m => monthSumRow(monthLast[m], k, v)).join("") + '</table>',
+    fileName(k, v, from + "_" + to));
+}
+$("genbaRange").addEventListener("input", (e) => save("zando_genba", e.target.value.trim()));
+$("rangePdfBtn").addEventListener("click", makeRangePdf);
+
+// ---------- 更新(スプレッドシートから読み直す) ----------
+async function reload(){
+  $("reload").disabled = true; $("reload").textContent = "更新中…"; setMsg($("reloadMsg"), "");
+  try {
+    const res = await api({ action: "init" });
+    sizes = res.sizes; records = res.records;
+    renderSizes(); renderSetRows(); renderLists(); renderDays();
+    const t = new Date();
+    setMsg($("reloadMsg"), t.getHours() + ":" + String(t.getMinutes()).padStart(2, "0") + " 更新しました", "ok");
+  } catch (err) {
+    setMsg($("reloadMsg"), "更新できませんでした: " + err.message, "ng");
+  } finally {
+    $("reload").disabled = false; $("reload").textContent = "更新";
+  }
+}
+$("reload").addEventListener("click", reload);
+$("cal").addEventListener("click", (e) => {
+  const cell = e.target.closest(".cell"); if (!cell || !cell.dataset.date) return;
+  selDate = cell.dataset.date; setMsg($("listMsg"), "");
+  renderDays();
+});
+$("prevM").addEventListener("click", () => { viewM--; if (viewM < 0) { viewM = 11; viewY--; } renderDays(); });
+$("nextM").addEventListener("click", () => { viewM++; if (viewM > 11) { viewM = 0; viewY++; } renderDays(); });
+$("detail").addEventListener("click", async (e) => {
+  const id = e.target.dataset && e.target.dataset.id; if (!id) return;
+  const r = records.find(x => x.id === id); if (!r) return;
+  if (!confirm(jpDate(r.date) + " " + kName(r) + " " + vName(r) + " " + r.size + " × " + num(r.count) + "台 × " + num(r.trips) + "回 を削除しますか？")) return;
+  e.target.disabled = true;
+  try {
+    await api({ action: "delete", id: id });
+    records = records.filter(x => x.id !== id);
+    renderLists(); renderDays();
+    setMsg($("listMsg"), "削除しました", "ok");
+  } catch (err) {
+    e.target.disabled = false;
+    setMsg($("listMsg"), "削除できませんでした: " + err.message, "ng");
+  }
+});
+
+// ---------- 積載量の設定 ----------
+function setRowHtml(s){
+  return '<div class="setrow"><input type="text" class="sname" aria-label="車格" maxlength="20" placeholder="例：10t車" value="' + esc(s.name) + '">' +
+    '<input type="number" class="sload" aria-label="積載量（㎥）" inputmode="decimal" min="0" step="0.1" value="' + esc(s.load) + '">' +
+    '<button type="button" class="del" aria-label="この車格を消す">削除</button></div>';
+}
+function renderSetRows(){ $("setRows").innerHTML = sizes.map(setRowHtml).join(""); }
+$("addSize").addEventListener("click", () => { $("setRows").insertAdjacentHTML("beforeend", setRowHtml({ name: "", load: "" })); });
+$("setRows").addEventListener("click", (e) => { if (e.target.classList.contains("del")) e.target.closest(".setrow").remove(); });
+$("saveSet").addEventListener("click", async () => {
+  const rows = [...document.querySelectorAll("#setRows .setrow")].map(row => ({
+    name: row.querySelector(".sname").value.trim(),
+    load: Number(row.querySelector(".sload").value)
+  })).filter(s => s.name);
+  if (rows.some(s => !(s.load > 0))) return setMsg($("setMsg"), "積載量は0より大きい数を入れてください", "ng");
+  if (new Set(rows.map(s => s.name)).size !== rows.length) return setMsg($("setMsg"), "同じ車格名が2つあります", "ng");
+  $("saveSet").disabled = true; setMsg($("setMsg"), "保存中…");
+  try {
+    sizes = await api({ action: "saveSettings", sizes: rows });
+    renderSetRows(); renderSizes();
+    setMsg($("setMsg"), "保存しました", "ok");
+  } catch (err) {
+    setMsg($("setMsg"), "保存できませんでした: " + err.message, "ng");
+  } finally {
+    $("saveSet").disabled = false;
+  }
+});
+
+// ---------- 最初の読み込み ----------
+(async function init(){
+  const now = new Date();
+  $("date").value = ymd(now);
+  viewY = now.getFullYear(); viewM = now.getMonth();
+  $("rangeFrom").value = ymd(new Date(now.getFullYear(), now.getMonth(), 1));
+  $("rangeTo").value = ymd(now);
+  $("genbaRange").value = load("zando_genba");
+  $("vendor").value = load("zando_vendor");
+  renderKubuns();
+  renderLists();
+  renderDays();
+  try {
+    const res = await api({ action: "init" });
+    sizes = res.sizes; records = res.records;
+    renderSizes(); renderSetRows(); renderLists(); renderDays();
+  } catch (err) {
+    $("sizes").innerHTML = '<p class="empty">読み込めませんでした</p>';
+    setMsg($("listMsg"), err.message, "ng");
+  }
+})();
+</script>
+</body>
+</html>
