@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF写真合成</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef1f5;--panel:#fff;--text:#222;--sub:#555;--line:#d6dbe3;--accent:#2d6cdf;--btnSubBg:#fff;--busyBg:rgba(255,255,255,.75)}
+@media (prefers-color-scheme: dark){
+  :root{--bg:#15181d;--panel:#22262d;--text:#e8eaee;--sub:#a9b0bb;--line:#3a404a;--accent:#5b8ff0;--btnSubBg:#22262d;--busyBg:rgba(0,0,0,.6)}
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;font-size:16px;background:var(--bg);color:var(--text);-webkit-text-size-adjust:100%}
+header{position:sticky;top:0;z-index:50;background:var(--panel);border-bottom:1px solid var(--line);padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+header h1{font-size:18px;margin:0 6px 0 0;white-space:nowrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;font-size:16px;font-weight:600;cursor:pointer;font-family:inherit}
+.btn.sub{background:var(--btnSubBg);color:var(--accent)}
+.btn:disabled{opacity:.4;cursor:default}
+#fileName{font-size:16px;color:var(--sub);flex:1 1 100%;word-break:break-all}
+#fileName:empty{display:none}
+main{padding:14px 18px 40px;max-width:860px;margin:0 auto}
+.help{background:var(--panel);border-radius:10px;padding:12px 16px;font-size:16px;line-height:1.8}
+.help ol{margin:0;padding-left:22px}
+.pageBlock{margin:0 0 26px}
+.pageHead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px;font-size:16px;color:var(--sub)}
+.pageWrap{position:relative;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.25);user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.pageWrap canvas{display:block;width:100%;height:auto}
+.photo{position:absolute;touch-action:none;cursor:move}
+.photo img{display:block;width:100%;height:100%;pointer-events:none;-webkit-user-drag:none}
+.photo.sel{outline:2px solid var(--accent)}
+.handle,.del{position:absolute;width:30px;height:30px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 3px rgba(0,0,0,.45);display:none;touch-action:none;padding:0}
+.handle{right:-15px;bottom:-15px;background:var(--accent);cursor:nwse-resize}
+.del{right:-15px;top:-15px;background:#e04848;color:#fff;font-size:16px;line-height:22px;text-align:center;font-weight:700;cursor:pointer;font-family:inherit}
+.photo.sel .handle,.photo.sel .del{display:block}
+#busy{position:fixed;inset:0;background:var(--busyBg);z-index:100;display:none;align-items:center;justify-content:center;font-size:16px;font-weight:600}
+#busy.on{display:flex}
+</style>
+</head>
+<body>
+<header>
+  <h1>PDF写真合成</h1>
+  <button class="btn sub" id="pickPdfBtn">PDFを選ぶ</button>
+  <button class="btn" id="saveBtn" disabled>PDFを保存</button>
+  <div id="fileName"></div>
+</header>
+<main>
+  <div class="help" id="help">
+    <ol>
+      <li>「PDFを選ぶ」でPDFを開きます。</li>
+      <li>写真を貼りたいページの「写真を追加」を押して写真を選びます。</li>
+      <li>写真をドラッグで移動、右下の青い丸で大きさを変えます。赤い×で削除します。</li>
+      <li>「PDFを保存」で、写真を重ねた1つのPDFを保存します。</li>
+    </ol>
+  </div>
+  <div id="pages"></div>
+</main>
+<div id="busy"><span id="busyText">処理中…</span></div>
+<input type="file" id="pdfInput" accept="application/pdf,.pdf" hidden>
+<input type="file" id="photoInput" accept="image/*" multiple hidden>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+
+<script id="core">
+// 写真を重ねたPDFを作る(位置・大きさはページの見た目に対する割合で受け取る)
+async function buildPdf(pdfBytes, placements, PDFLib) {
+  const { PDFDocument, degrees } = PDFLib;
+  const doc = await PDFDocument.load(pdfBytes);
+  const pages = doc.getPages();
+  const cache = new Map();
+  for (const p of placements) {
+    const page = pages[p.page];
+    if (!page) continue;
+    let img = cache.get(p.bytes);
+    if (!img) {
+      img = p.type === 'image/png' ? await doc.embedPng(p.bytes) : await doc.embedJpg(p.bytes);
+      cache.set(p.bytes, img);
+    }
+    const box = page.getCropBox();
+    const r = ((page.getRotation().angle % 360) + 360) % 360;
+    const side = (r === 90 || r === 270);
+    const vw = side ? box.height : box.width;   // 見た目の幅
+    const vh = side ? box.width : box.height;   // 見た目の高さ
+    const w = p.fw * vw, h = p.fh * vh;
+    const u = p.fx * vw;                        // 写真の左下(見た目・左から)
+    const v = (p.fy + p.fh) * vh;               // 写真の左下(見た目・上から)
+    let x, y;
+    if (r === 90)       { x = box.x + v;              y = box.y + u; }
+    else if (r === 180) { x = box.x + box.width - u;  y = box.y + v; }
+    else if (r === 270) { x = box.x + box.width - v;  y = box.y + box.height - u; }
+    else                { x = box.x + u;              y = box.y + box.height - v; }
+    page.drawImage(img, { x, y, width: w, height: h, rotate: degrees(r) });
+  }
+  return await doc.save();
+}
+</script>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const pagesEl = $('pages'), pdfInput = $('pdfInput'), photoInput = $('photoInput');
+  const saveBtn = $('saveBtn');
+  const state = { pdfBytes: null, fileName: '', pages: [], photos: [], selId: null, nextId: 1 };
+
+  if (window.pdfjsLib) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  }
+
+  function busy(text) { $('busyText').textContent = text; $('busy').classList.add('on'); }
+  function done() { $('busy').classList.remove('on'); }
+  const clamp = (n, a, b) => Math.min(Math.max(n, a), b);
+
+  $('pickPdfBtn').addEventListener('click', () => pdfInput.click());
+  pdfInput.addEventListener('change', async e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (f) await loadPdf(f);
+  });
+
+  async function loadPdf(file) {
+    if (!window.pdfjsLib || !window.PDFLib) {
+      alert('部品の読み込みに失敗しました。ネットにつながっているか確認して、ページを開き直してください。');
+      return;
+    }
+    if (state.photos.length && !confirm('貼った写真は消えます。別のPDFを開きますか？')) return;
+    busy('PDFを読み込み中…');
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const doc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+      state.photos.forEach(p => URL.revokeObjectURL(p.url));
+      state.photos = []; state.pages = []; state.selId = null;
+      pagesEl.innerHTML = '';
+      state.pdfBytes = bytes;
+      state.fileName = file.name;
+      $('fileName').textContent = file.name;
+      $('help').style.display = 'none';
+      for (let i = 1; i <= doc.numPages; i++) {
+        busy('ページを表示中… ' + i + ' / ' + doc.numPages);
+        await addPage(await doc.getPage(i), i - 1, doc.numPages);
+      }
+      saveBtn.disabled = false;
+    } catch (err) {
+      console.error(err);
+      alert('PDFを開けませんでした。パスワード付きや壊れたPDFは開けません。');
+    } finally {
+      done();
+    }
+  }
+
+  async function addPage(page, index, total) {
+    const block = document.createElement('div');
+    block.className = 'pageBlock';
+    const head = document.createElement('div');
+    head.className = 'pageHead';
+    const label = document.createElement('span');
+    label.textContent = (index + 1) + ' / ' + total + ' ページ';
+    const addBtn = document.createElement('button');
+    addBtn.className = 'btn sub';
+    addBtn.textContent = '写真を追加';
+    addBtn.addEventListener('click', () => { photoInput.dataset.page = index; photoInput.click(); });
+    head.append(label, addBtn);
+    const wrap = document.createElement('div');
+    wrap.className = 'pageWrap';
+    const canvas = document.createElement('canvas');
+    wrap.appendChild(canvas);
+    block.append(head, wrap);
+    pagesEl.appendChild(block);
+
+    const base = page.getViewport({ scale: 1 });
+    const cssW = wrap.clientWidth || 800;
+    const px = Math.min(cssW * Math.min(window.devicePixelRatio || 1, 2), 1600);
+    const vp = page.getViewport({ scale: px / base.width });
+    canvas.width = Math.floor(vp.width);
+    canvas.height = Math.floor(vp.height);
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+    state.pages[index] = { wrap, vw: base.width, vh: base.height };
+  }
+
+  photoInput.addEventListener('change', async e => {
+    const files = Array.from(e.target.files);
+    const pageIndex = Number(photoInput.dataset.page);
+    e.target.value = '';
+    if (!files.length || !state.pages[pageIndex]) return;
+    busy('写真を読み込み中…');
+    let n = 0;
+    for (const f of files) {
+      try {
+        const im = await loadImage(f);
+        addPhoto(pageIndex, im, n++);
+      } catch (err) {
+        console.error(err);
+        alert('写真を読み込めませんでした: ' + f.name);
+      }
+    }
+    done();
+  });
+
+  // 写真の向きを直し、大きすぎる写真は縮めてから使う
+  function loadImage(file) {
+    return new Promise((resolve, reject) => {
+      const src = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const max = 2000;
+        const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+        const w = Math.max(1, Math.round(img.naturalWidth * k));
+        const h = Math.max(1, Math.round(img.naturalHeight * k));
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const ctx = c.getContext('2d');
+        const type = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        if (type === 'image/jpeg') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); }
+        ctx.drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(src);
+        c.toBlob(async blob => {
+          if (!blob) { reject(new Error('convert')); return; }
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          resolve({ bytes, type, w, h, url: URL.createObjectURL(blob) });
+        }, type, 0.9);
+      };
+      img.onerror = () => { URL.revokeObjectURL(src); reject(new Error('load')); };
+      img.src = src;
+    });
+  }
+
+  function addPhoto(pageIndex, im, offset) {
+    const pg = state.pages[pageIndex];
+    const ratio = (im.h / im.w) * (pg.vw / pg.vh); // 高さ割合 / 幅割合
+    let fw = 0.5, fh = fw * ratio;
+    if (fh > 0.8) { fh = 0.8; fw = fh / ratio; }
+    const step = 0.04 * offset;
+    const fx = clamp((1 - fw) / 2 + step, 0, 1 - fw);
+    const fy = clamp((1 - fh) / 2 + step, 0, 1 - fh);
+    const p = { id: state.nextId++, page: pageIndex, fx, fy, fw, fh, bytes: im.bytes, type: im.type, url: im.url, el: null };
+
+    const el = document.createElement('div');
+    el.className = 'photo';
+    const img = document.createElement('img');
+    img.src = im.url;
+    img.alt = '';
+    img.draggable = false;
+    const handle = document.createElement('div');
+    handle.className = 'handle';
+    const del = document.createElement('button');
+    del.className = 'del';
+    del.type = 'button';
+    del.textContent = '×';
+    del.addEventListener('pointerdown', ev => ev.stopPropagation());
+    del.addEventListener('click', ev => { ev.stopPropagation(); removePhoto(p.id); });
+    el.append(img, handle, del);
+    p.el = el;
+    pg.wrap.appendChild(el);
+    state.photos.push(p);
+    place(p);
+    attachDrag(p);
+    select(p.id);
+  }
+
+  function place(p) {
+    p.el.style.left = (p.fx * 100) + '%';
+    p.el.style.top = (p.fy * 100) + '%';
+    p.el.style.width = (p.fw * 100) + '%';
+    p.el.style.height = (p.fh * 100) + '%';
+  }
+
+  function select(id) {
+    state.selId = id;
+    state.photos.forEach(p => p.el.classList.toggle('sel', p.id === id));
+    const p = state.photos.find(q => q.id === id);
+    if (!p) return;
+    // 選んだ写真を一番上に(保存時の重なり順も同じ)
+    state.photos = state.photos.filter(q => q !== p).concat(p);
+    const wrap = state.pages[p.page].wrap;
+    if (wrap.lastChild !== p.el) wrap.appendChild(p.el);
+  }
+
+  function removePhoto(id) {
+    const p = state.photos.find(q => q.id === id);
+    if (!p) return;
+    p.el.remove();
+    URL.revokeObjectURL(p.url);
+    state.photos = state.photos.filter(q => q !== p);
+    if (state.selId === id) state.selId = null;
+  }
+
+  function attachDrag(p) {
+    const el = p.el;
+    el.addEventListener('pointerdown', ev => {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      select(p.id);
+      const resize = ev.target.classList.contains('handle');
+      const rect = state.pages[p.page].wrap.getBoundingClientRect();
+      const sx = ev.clientX, sy = ev.clientY;
+      const o = { fx: p.fx, fy: p.fy, fw: p.fw, fh: p.fh };
+      try { el.setPointerCapture(ev.pointerId); } catch (_) {}
+
+      const move = e => {
+        const dxPx = e.clientX - sx, dyPx = e.clientY - sy;
+        if (resize) {
+          const wPx = o.fw * rect.width, hPx = o.fh * rect.height;
+          let s = 1 + (dxPx * wPx + dyPx * hPx) / (wPx * wPx + hPx * hPx);
+          const minS = 24 / Math.min(wPx, hPx);
+          const maxS = Math.min((1 - o.fx) / o.fw, (1 - o.fy) / o.fh);
+          s = clamp(s, Math.min(minS, maxS), maxS);
+          p.fw = o.fw * s;
+          p.fh = o.fh * s;
+        } else {
+          p.fx = clamp(o.fx + dxPx / rect.width, 0, 1 - p.fw);
+          p.fy = clamp(o.fy + dyPx / rect.height, 0, 1 - p.fh);
+        }
+        place(p);
+      };
+      const up = () => {
+        el.removeEventListener('pointermove', move);
+        el.removeEventListener('pointerup', up);
+        el.removeEventListener('pointercancel', up);
+      };
+      el.addEventListener('pointermove', move);
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointercancel', up);
+    });
+  }
+
+  // 写真以外をさわったら選択を外す
+  document.addEventListener('pointerdown', ev => {
+    if (!ev.target.closest || !ev.target.closest('.photo')) select(null);
+  });
+
+  saveBtn.addEventListener('click', async () => {
+    if (!state.pdfBytes) return;
+    busy('PDFを作成中…');
+    try {
+      const placements = state.photos.map(p => ({
+        page: p.page, fx: p.fx, fy: p.fy, fw: p.fw, fh: p.fh, bytes: p.bytes, type: p.type
+      }));
+      const out = await buildPdf(state.pdfBytes, placements, window.PDFLib);
+      const blob = new Blob([out], { type: 'application/pdf' });
+      const name = state.fileName.replace(/\.pdf$/i, '') + '_写真入り.pdf';
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    } catch (err) {
+      console.error(err);
+      alert('保存できませんでした。もう一度お試しください。');
+    } finally {
+      done();
+    }
+  });
+})();
+</script>
+</body>
+</html>
