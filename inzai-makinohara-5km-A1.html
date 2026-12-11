@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>印西牧の原駅 半径5km 地図（A1×1枚）</title>
+<style>
+  @page { size: 841mm 594mm; margin: 0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif; background: #ddd; }
+
+  /* 画面だけに出る案内 */
+  .bar { position: sticky; top: 0; z-index: 10; background: #222; color: #fff; padding: 10px 16px; font-size: 14px; line-height: 1.6; }
+  .bar button { font-size: 16px; padding: 6px 18px; margin-right: 12px; cursor: pointer; }
+  .bar .st { color: #ffd54f; }
+
+  /* プレビュー(画面) */
+  .sheets { padding: 8mm; zoom: 0.25; width: max-content; }
+
+  /* A1横1枚 */
+  .page { width: 841mm; height: 594mm; background: #fff; position: relative; overflow: hidden; }
+  .map { position: absolute; left: 10mm; top: 10mm; width: 821mm; height: 574mm; overflow: hidden; background: #f4f4f4; }
+  .map img { position: absolute; display: block; image-rendering: auto; }
+  .map svg { position: absolute; left: 0; top: 0; width: 821mm; height: 574mm; }
+
+  .info { position: absolute; background: rgba(255,255,255,0.92); border: 0.3mm solid #333; padding: 2mm 3mm; font-size: 3.6mm; line-height: 1.45; color: #111; }
+  .info b { font-size: 5mm; }
+
+  @media print {
+    body { background: #fff; }
+    .bar { display: none; }
+    .sheets { zoom: 1; padding: 0; }
+  }
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <button id="printBtn">印刷する</button>
+  <span class="st" id="status">地図を読み込み中…</span><br>
+  印刷の設定：用紙サイズ <b>A1</b>・向き <b>横</b>・倍率 <b>100%</b>（「用紙に合わせる」はオフ）・余白 <b>なし</b>（または デフォルト）・背景のグラフィック <b>オン</b>
+</div>
+
+<div class="sheets" id="sheets"></div>
+
+<script>
+(function () {
+  // ===== 設定 =====
+  var CENTER = { lat: 35.80353, lon: 140.16735 };   // 印西牧の原駅
+  var RADIUS_M = 5000;          // 円の半径(m)
+  var SCALE = 20000;            // 縮尺 1:20,000
+  var Z = 15;                   // 地図タイルのズーム
+  var TILE_URL = "https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png";
+
+  var PAGE_W = 841, PAGE_H = 594;       // A1横(mm)
+  var MARGIN = 10;                      // 紙のフチ(mm)
+  var MAP_W = PAGE_W - MARGIN * 2;      // 821
+  var MAP_H = PAGE_H - MARGIN * 2;      // 574
+
+  // ===== 座標計算(Webメルカトル) =====
+  var WORLD = 256 * Math.pow(2, Z);
+  function toPx(lat, lon) {
+    var x = (lon + 180) / 360 * WORLD;
+    var s = Math.sin(lat * Math.PI / 180);
+    var y = (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * WORLD;
+    return { x: x, y: y };
+  }
+  var mPerPx = 156543.03392 * Math.cos(CENTER.lat * Math.PI / 180) / Math.pow(2, Z);
+  var pxPerMm = (SCALE / 1000) / mPerPx;   // 紙1mmあたりのタイルpx
+  var c = toPx(CENTER.lat, CENTER.lon);
+  // 地図の左上(タイルpx)
+  var px0 = c.x - (MAP_W / 2) * pxPerMm;
+  var py0 = c.y - (MAP_H / 2) * pxPerMm;
+  var rMm = RADIUS_M / (SCALE / 1000);     // 円の半径(紙のmm) = 250
+
+  var sheets = document.getElementById("sheets");
+  var allImgs = [];
+
+  var page = document.createElement("div");
+  page.className = "page";
+  var map = document.createElement("div");
+  map.className = "map";
+  page.appendChild(map);
+
+  // --- タイル ---
+  var px1 = px0 + MAP_W * pxPerMm, py1 = py0 + MAP_H * pxPerMm;
+  var tx0 = Math.floor(px0 / 256), tx1 = Math.floor(px1 / 256);
+  var ty0 = Math.floor(py0 / 256), ty1 = Math.floor(py1 / 256);
+  var tileMm = 256 / pxPerMm;
+  for (var ty = ty0; ty <= ty1; ty++) {
+    for (var tx = tx0; tx <= tx1; tx++) {
+      var img = document.createElement("img");
+      img.src = TILE_URL.replace("{z}", Z).replace("{x}", tx).replace("{y}", ty);
+      img.alt = "";
+      // 継ぎ目の白い線を防ぐため少しだけ大きく置く
+      img.style.left = ((tx * 256 - px0) / pxPerMm) + "mm";
+      img.style.top = ((ty * 256 - py0) / pxPerMm) + "mm";
+      img.style.width = (tileMm + 0.05) + "mm";
+      img.style.height = (tileMm + 0.05) + "mm";
+      map.appendChild(img);
+      allImgs.push(img);
+    }
+  }
+
+  // --- 円・駅(SVGはmm単位) ---
+  var cx = MAP_W / 2, cy = MAP_H / 2;
+  var svg = '<svg viewBox="0 0 ' + MAP_W + ' ' + MAP_H + '" xmlns="http://www.w3.org/2000/svg">' +
+    '<circle cx="' + cx + '" cy="' + cy + '" r="' + rMm + '" fill="none" stroke="#e00000" stroke-width="1.2" stroke-opacity="0.85"/>' +
+    '<circle cx="' + cx + '" cy="' + cy + '" r="3" fill="#e00000" stroke="#fff" stroke-width="0.8"/>' +
+    '<text x="' + (cx - 5) + '" y="' + (cy - 6) + '" font-size="7" font-weight="bold" fill="#e00000" stroke="#fff" stroke-width="1.6" paint-order="stroke" text-anchor="end">印西牧の原駅</text>' +
+    '<text x="' + cx + '" y="' + (cy - rMm - 3) + '" font-size="6" font-weight="bold" fill="#e00000" stroke="#fff" stroke-width="1.4" paint-order="stroke" text-anchor="middle">半径5km</text>' +
+    '</svg>';
+  map.insertAdjacentHTML("beforeend", svg);
+
+  // --- 情報ボックス(左上) ---
+  var info = document.createElement("div");
+  info.className = "info";
+  var barMm = 1000 / (SCALE / 1000);   // 1kmの長さ(mm) = 50
+  info.innerHTML =
+    "<b>印西牧の原駅 半径5km</b><br>" +
+    "縮尺 1:20,000（A1で印刷したとき）　↑北<br>" +
+    '<svg width="' + (barMm + 10) + 'mm" height="7mm" viewBox="0 0 ' + (barMm + 10) + ' 7" style="display:block;margin:1mm 0">' +
+      '<rect x="0" y="1" width="' + (barMm / 2) + '" height="2" fill="#111"/>' +
+      '<rect x="' + (barMm / 2) + '" y="1" width="' + (barMm / 2) + '" height="2" fill="#fff" stroke="#111" stroke-width="0.3"/>' +
+      '<text x="0" y="6.5" font-size="3">0</text>' +
+      '<text x="' + (barMm / 2) + '" y="6.5" font-size="3" text-anchor="middle">500m</text>' +
+      '<text x="' + barMm + '" y="6.5" font-size="3" text-anchor="middle">1km</text>' +
+    '</svg>' +
+    "出典：国土地理院ウェブサイト（地理院タイル 標準地図）";
+  info.style.left = (MARGIN + 3) + "mm";
+  info.style.top = (MARGIN + 3) + "mm";
+  page.appendChild(info);
+
+  sheets.appendChild(page);
+
+  // ===== 読み込み状況 =====
+  var status = document.getElementById("status");
+  function update() {
+    var done = 0, bad = 0;
+    allImgs.forEach(function (im) { if (im.complete) { done++; if (!im.naturalWidth) bad++; } });
+    if (done < allImgs.length) {
+      status.textContent = "地図を読み込み中… " + done + " / " + allImgs.length;
+      setTimeout(update, 300);
+    } else if (bad > 0) {
+      status.textContent = "読み込めなかった地図が " + bad + " 枚あります。ネットにつないだまま、ページを再読み込みしてください。";
+    } else {
+      status.textContent = "準備OK。「印刷する」を押してください（A1・1枚）。";
+    }
+  }
+  update();
+
+  document.getElementById("printBtn").addEventListener("click", function () { window.print(); });
+})();
+</script>
+</body>
+</html>
