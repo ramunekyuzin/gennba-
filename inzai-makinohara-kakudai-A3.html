@@ -46,11 +46,10 @@
 <script>
 (function () {
   // ===== 設定 =====
-  var STATION = { lat: 35.80353, lon: 140.16735 };  // 印西牧の原駅(円の中心)
+  var STATION = { lat: 35.80353, lon: 140.16735 };  // 印西牧の原駅(位置合わせの基準)
   // 拡大する範囲(駅からの距離 km): 西2.6 / 東4.2 / 北2.45 / 南2.75
   var SHIFT_E_KM = 0.8;         // 地図の中心は駅から東へ0.8km
   var SHIFT_N_KM = -0.15;       // 地図の中心は駅から南へ0.15km
-  var RADIUS_M = 5000;          // 円の半径(m)
   var SCALE = 20000;            // 縮尺 1:20,000
   var Z = 15;                   // 地図タイルのズーム
   var TILE_URL = "https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png";
@@ -74,7 +73,6 @@
   // 地図の左上(タイルpx)
   var px0 = cxPx - (MAP_W / 2) * pxPerMm;
   var py0 = cyPx - (MAP_H / 2) * pxPerMm;
-  var rMm = RADIUS_M / (SCALE / 1000);     // 円の半径(紙のmm) = 250
 
   var sheets = document.getElementById("sheets");
   var allImgs = [];
@@ -104,13 +102,6 @@
       allImgs.push(img);
     }
   }
-
-  // --- 半径5kmの円(駅の印と駅名は入れない) ---
-  var scx = (st.x - px0) / pxPerMm, scy = (st.y - py0) / pxPerMm;
-  var svg = '<svg viewBox="0 0 ' + MAP_W + ' ' + MAP_H + '" xmlns="http://www.w3.org/2000/svg">' +
-    '<circle cx="' + scx + '" cy="' + scy + '" r="' + rMm + '" fill="none" stroke="#e00000" stroke-width="1.2" stroke-opacity="0.85"/>' +
-    '</svg>';
-  map.insertAdjacentHTML("beforeend", svg);
 
   // --- 地図の下の1行 ---
   var info = document.createElement("div");
