@@ -28,11 +28,12 @@ main{padding:14px 18px 40px;max-width:860px;margin:0 auto}
 .photo{position:absolute;touch-action:none;cursor:move}
 .photo img{display:block;width:100%;height:100%;pointer-events:none;-webkit-user-drag:none}
 .photo.sel{outline:2px solid var(--accent)}
-.handle,.del,.trim{position:absolute;width:30px;height:30px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 3px rgba(0,0,0,.45);display:none;touch-action:none;padding:0}
+.handle,.del,.trim,.rot{position:absolute;width:30px;height:30px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 3px rgba(0,0,0,.45);display:none;touch-action:none;padding:0}
 .handle{right:-15px;bottom:-15px;background:var(--accent);cursor:nwse-resize}
 .del{right:-15px;top:-15px;background:#e04848;color:#fff;font-size:16px;line-height:22px;text-align:center;font-weight:700;cursor:pointer;font-family:inherit}
 .trim{left:-15px;top:-15px;background:#2a9d58;color:#fff;font-size:16px;line-height:22px;text-align:center;cursor:pointer;font-family:inherit}
-.photo.sel .handle,.photo.sel .del,.photo.sel .trim{display:block}
+.rot{left:-15px;bottom:-15px;background:#e8912d;color:#fff;font-size:16px;line-height:22px;text-align:center;cursor:grab}
+.photo.sel .handle,.photo.sel .del,.photo.sel .trim,.photo.sel .rot{display:block}
 #busy{position:fixed;inset:0;background:var(--busyBg);z-index:100;display:none;align-items:center;justify-content:center;font-size:16px;font-weight:600}
 #busy.on{display:flex}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:90;display:none;align-items:center;justify-content:center;padding:10px}
@@ -66,7 +67,7 @@ main{padding:14px 18px 40px;max-width:860px;margin:0 auto}
     <ol>
       <li>「PDFを選ぶ」でPDFを開きます。</li>
       <li>貼りたいページの「写真・PDFを追加」を押して、写真かPDFを選びます。PDFは重ねるページを選びます。</li>
-      <li>ドラッグで移動、右下の青い丸で大きさを変えます。左上の緑の丸でトリミング、赤い×で削除します。</li>
+      <li>ドラッグで移動、右下の青い丸で大きさを変えます。左下のオレンジの丸をドラッグで回転、左上の緑の丸でトリミング、赤い×で削除します。</li>
       <li>「PDFを保存」で、重ねた結果を1つのPDFで保存します。</li>
     </ol>
   </div>
@@ -127,14 +128,17 @@ async function buildPdf(pdfBytes, placements, PDFLib) {
     const vw = side ? box.height : box.width;   // 見た目の幅
     const vh = side ? box.width : box.height;   // 見た目の高さ
     const w = p.fw * vw, h = p.fh * vh;
-    const u = p.fx * vw;                        // 写真の左下(見た目・左から)
-    const v = (p.fy + p.fh) * vh;               // 写真の左下(見た目・上から)
+    const rot = p.rot || 0;                     // 写真の回転(見た目で時計回り、度)
+    const t = rot * Math.PI / 180, cos = Math.cos(t), sin = Math.sin(t);
+    const cx = (p.fx + p.fw / 2) * vw, cy = (p.fy + p.fh / 2) * vh;
+    const u = cx + (-w / 2) * cos - (h / 2) * sin;   // 写真の左下(見た目・左から)
+    const v = cy + (-w / 2) * sin + (h / 2) * cos;   // 写真の左下(見た目・上から)
     let x, y;
     if (r === 90)       { x = box.x + v;              y = box.y + u; }
     else if (r === 180) { x = box.x + box.width - u;  y = box.y + v; }
     else if (r === 270) { x = box.x + box.width - v;  y = box.y + box.height - u; }
     else                { x = box.x + u;              y = box.y + box.height - v; }
-    page.drawImage(img, { x, y, width: w, height: h, rotate: degrees(r) });
+    page.drawImage(img, { x, y, width: w, height: h, rotate: degrees(r - rot) });
   }
   return await doc.save();
 }
@@ -366,6 +370,7 @@ async function buildPdf(pdfBytes, placements, PDFLib) {
       bytes: im.bytes, type: im.type, url: im.url,
       src: { bytes: im.bytes, type: im.type, url: im.url, w: im.w, h: im.h },
       crop: { x: 0, y: 0, w: 1, h: 1 },
+      rot: 0,
       el: null, img: null
     };
 
@@ -390,7 +395,11 @@ async function buildPdf(pdfBytes, placements, PDFLib) {
     trim.textContent = '✂';
     trim.addEventListener('pointerdown', ev => ev.stopPropagation());
     trim.addEventListener('click', ev => { ev.stopPropagation(); openCrop(p); });
-    el.append(img, handle, del, trim);
+    const rotH = document.createElement('div');
+    rotH.className = 'rot';
+    rotH.title = '回転';
+    rotH.textContent = '↻';
+    el.append(img, handle, del, trim, rotH);
     p.el = el;
     p.img = img;
     pg.wrap.appendChild(el);
@@ -405,6 +414,7 @@ async function buildPdf(pdfBytes, placements, PDFLib) {
     p.el.style.top = (p.fy * 100) + '%';
     p.el.style.width = (p.fw * 100) + '%';
     p.el.style.height = (p.fh * 100) + '%';
+    p.el.style.transform = p.rot ? 'rotate(' + p.rot + 'deg)' : '';
   }
 
   function select(id) {
@@ -440,14 +450,38 @@ async function buildPdf(pdfBytes, placements, PDFLib) {
       ev.stopPropagation();
       select(p.id);
       const resize = ev.target.classList.contains('handle');
+      const rotate = ev.target.classList.contains('rot');
       const rect = state.pages[p.page].wrap.getBoundingClientRect();
       const sx = ev.clientX, sy = ev.clientY;
-      const o = { fx: p.fx, fy: p.fy, fw: p.fw, fh: p.fh };
+      const o = { fx: p.fx, fy: p.fy, fw: p.fw, fh: p.fh, rot: p.rot };
+      const ccx = rect.left + (o.fx + o.fw / 2) * rect.width;   // 写真の中心(画面)
+      const ccy = rect.top + (o.fy + o.fh / 2) * rect.height;
+      const a0 = Math.atan2(sy - ccy, sx - ccx);
       try { el.setPointerCapture(ev.pointerId); } catch (_) {}
 
       const move = e => {
         const dxPx = e.clientX - sx, dyPx = e.clientY - sy;
-        if (resize) {
+        if (rotate) {
+          const a = Math.atan2(e.clientY - ccy, e.clientX - ccx);
+          let deg = o.rot + (a - a0) * 180 / Math.PI;
+          deg = ((deg % 360) + 360) % 360;
+          const near = Math.round(deg / 90) * 90;
+          if (Math.abs(deg - near) < 4) deg = near % 360; // 0/90/180/270度の近くでぴったり止める
+          p.rot = deg;
+        } else if (resize && o.rot) {
+          // 回転しているときは中心を固定し、中心からの距離で大きさを変える
+          const wPx = o.fw * rect.width, hPx = o.fh * rect.height;
+          const d0 = Math.hypot(sx - ccx, sy - ccy) || 1;
+          let s = Math.hypot(e.clientX - ccx, e.clientY - ccy) / d0;
+          const cxN = o.fx + o.fw / 2, cyN = o.fy + o.fh / 2;
+          const minS = 24 / Math.min(wPx, hPx);
+          const maxS = Math.min(2 * Math.min(cxN, 1 - cxN) / o.fw, 2 * Math.min(cyN, 1 - cyN) / o.fh);
+          s = clamp(s, Math.min(minS, maxS), maxS);
+          p.fw = o.fw * s;
+          p.fh = o.fh * s;
+          p.fx = cxN - p.fw / 2;
+          p.fy = cyN - p.fh / 2;
+        } else if (resize) {
           const wPx = o.fw * rect.width, hPx = o.fh * rect.height;
           let s = 1 + (dxPx * wPx + dyPx * hPx) / (wPx * wPx + hPx * hPx);
           const minS = 24 / Math.min(wPx, hPx);
@@ -590,7 +624,7 @@ async function buildPdf(pdfBytes, placements, PDFLib) {
     busy('PDFを作成中…');
     try {
       const placements = state.photos.map(p => ({
-        page: p.page, fx: p.fx, fy: p.fy, fw: p.fw, fh: p.fh, bytes: p.bytes, type: p.type
+        page: p.page, fx: p.fx, fy: p.fy, fw: p.fw, fh: p.fh, rot: p.rot, bytes: p.bytes, type: p.type
       }));
       const out = await buildPdf(state.pdfBytes, placements, window.PDFLib);
       const blob = new Blob([out], { type: 'application/pdf' });
