@@ -459,9 +459,7 @@ function makeRangePdf(){
   const byDay = {};
   recs.forEach(r => (byDay[r.date] = byDay[r.date] || []).push(r));
   const dates = Object.keys(byDay).sort();
-  // 月ごとの合計は、期間の中でその月の最後の日まで
-  const monthLast = {};
-  dates.forEach(d => { const k = d.slice(0, 7); monthLast[k] = (to.slice(0, 7) === k) ? to : d.slice(0, 8) + String(new Date(Number(d.slice(0, 4)), Number(d.slice(5, 7)), 0).getDate()).padStart(2, "0"); });
+  // 「○月の合計」は月の1日から数えるので、締め日で区切った期間と紛らわしい。期間のPDFには出さない
   const genba = $("genbaRange").value.trim();
   printSheet(
     '<h1 class="ps-title">ダンプ搬出量</h1>' +
@@ -471,8 +469,7 @@ function makeRangePdf(){
     dates.map(d => '<div class="ps-day"><h2>' + fullDate(d) + '</h2>' + psVendorTables(byDay[d], v) +
       '<p class="ps-daysum">日の合計　' + num(sumOf(byDay[d])) + '㎥</p></div>').join("") +
     '<table class="ps-sum"><tr><th>期間の合計（' + dates.length + '日分）</th><td>' + num(sumOf(recs)) + '㎥</td></tr>' +
-    vendorSumRows(recs, v, "期間の合計") +
-    Object.keys(monthLast).sort().map(k => monthSumRow(monthLast[k], v)).join("") + '</table>',
+    vendorSumRows(recs, v, "期間の合計") + '</table>',
     "ダンプ搬出量_" + (v ? fileSafe(v) + "_" : "") + from + "_" + to);
 }
 $("genbaRange").addEventListener("input", (e) => saveGenba(e.target.value.trim()));
