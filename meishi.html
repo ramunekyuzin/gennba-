@@ -349,6 +349,135 @@
       });
     }
 
+    // ---------- 名刺を1枚ずつ切り出す ----------
+    // 写真やPDFに名刺がたくさん並んでいると1枚あたりの字が小さくなって読み間違えるので、
+    // AIに名刺の位置を聞いて、元の大きさのまま1枚ずつ切り出してから読ませる。
+    // 切り出せなかったときは今まで通りファイル全体で読む
+    const LOCATE_MAX = 1600;  // 位置さがし・全体確認用の画像の長辺
+    const CROP_LONG = 1400;   // 切り出した名刺の長辺（小さい名刺は最大2倍まで拡大）
+    const CROP_MAX = 40;      // これより多いときは切り出さない（GAS側と同じ）
+    const CROP_PAGES = 5;     // PDFは先頭から何ページまで切り出すか（GAS側と同じ）
+    const PAGE_MAX = 4096;    // 元画像を読み込むときの長辺の上限（スマホのメモリ対策）
+    const PAGE_AREA = 16000000;
+
+    let pdfjsReady = null;
+    function loadPdfJs() {
+      if (window.pdfjsLib) return Promise.resolve();
+      if (!pdfjsReady) pdfjsReady = new Promise((resolve, reject) => {
+        const sc = document.createElement('script');
+        sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+        sc.onload = () => {
+          pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+          resolve();
+        };
+        sc.onerror = () => { pdfjsReady = null; reject(new Error('PDFの読み込み部品を開けなかった')); };
+        document.head.appendChild(sc);
+      });
+      return pdfjsReady;
+    }
+
+    function fitScale(w, h) {
+      return Math.min(PAGE_MAX / Math.max(w, h), Math.sqrt(PAGE_AREA / (w * h)));
+    }
+
+    // 画像・PDFを、元の大きさに近いキャンバス（PDFはページごと）にする
+    async function pagesFromBlob(blob, pdf) {
+      if (pdf) {
+        await loadPdfJs();
+        const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+        const pages = [];
+        for (let i = 1; i <= Math.min(doc.numPages, CROP_PAGES); i++) {
+          const page = await doc.getPage(i);
+          const v1 = page.getViewport({ scale: 1 });
+          const viewport = page.getViewport({ scale: fitScale(v1.width, v1.height) });
+          const cv = document.createElement('canvas');
+          cv.width = Math.round(viewport.width);
+          cv.height = Math.round(viewport.height);
+          await page.render({ canvasContext: cv.getContext('2d'), viewport: viewport }).promise;
+          pages.push(cv);
+        }
+        return pages;
+      }
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        const url = URL.createObjectURL(blob);
+        img.onload = () => {
+          const scale = Math.min(1, fitScale(img.width, img.height));
+          const cv = document.createElement('canvas');
+          cv.width = Math.round(img.width * scale);
+          cv.height = Math.round(img.height * scale);
+          cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+          URL.revokeObjectURL(url);
+          resolve([cv]);
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('画像を開けなかった')); };
+        img.src = url;
+      });
+    }
+
+    function canvasJpeg(cv, maxLong, quality) {
+      const scale = Math.min(1, maxLong / Math.max(cv.width, cv.height));
+      const out = document.createElement('canvas');
+      out.width = Math.round(cv.width * scale);
+      out.height = Math.round(cv.height * scale);
+      const ctx = out.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, out.width, out.height);
+      ctx.drawImage(cv, 0, 0, out.width, out.height);
+      return out.toDataURL('image/jpeg', quality).split(',')[1];
+    }
+
+    // 位置（0〜1000の割合）の名刺を、少し余白を付けて切り出し、文字が正しい向きになるよう回す
+    function cropBox(cv, b) {
+      const W = cv.width, H = cv.height;
+      let x0 = b.x0 / 1000 * W, y0 = b.y0 / 1000 * H, x1 = b.x1 / 1000 * W, y1 = b.y1 / 1000 * H;
+      const bw = x1 - x0, bh = y1 - y0;
+      if (bw < 20 || bh < 20) return null;
+      const px = bw * 0.08 + W * 0.005, py = bh * 0.08 + H * 0.005;
+      x0 = Math.max(0, x0 - px); y0 = Math.max(0, y0 - py);
+      x1 = Math.min(W, x1 + px); y1 = Math.min(H, y1 + py);
+      const sw = x1 - x0, sh = y1 - y0;
+      const scale = Math.min(CROP_LONG / Math.max(sw, sh), 2);
+      const dw = Math.round(sw * scale), dh = Math.round(sh * scale);
+      const rot = [0, 90, 180, 270].includes(b.rotate) ? b.rotate : 0;
+      const out = document.createElement('canvas');
+      out.width = rot % 180 ? dh : dw;
+      out.height = rot % 180 ? dw : dh;
+      const ctx = out.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, out.width, out.height);
+      ctx.translate(out.width / 2, out.height / 2);
+      ctx.rotate(rot * Math.PI / 180);
+      ctx.drawImage(cv, x0, y0, sw, sh, -dw / 2, -dh / 2, dw, dh);
+      return out.toDataURL('image/jpeg', 0.9).split(',')[1];
+    }
+
+    // 切り出した名刺 { pages: 全体画像, cards: 名刺1枚ずつ } を返す。うまくいかなければ null
+    async function makeCrops(blob, pdf) {
+      try {
+        const pages = await pagesFromBlob(blob, pdf);
+        const out = { pages: [], cards: [] };
+        for (const cv of pages) {
+          const small = canvasJpeg(cv, LOCATE_MAX, 0.85);
+          const boxes = await api({ action: 'locate', data: small });
+          out.pages.push(small);
+          boxes.forEach(b => { const c = cropBox(cv, b); if (c) out.cards.push(c); });
+        }
+        if (!out.cards.length || out.cards.length > CROP_MAX) return null;
+        return out;
+      } catch (err) {
+        console.log('切り出しできなかったので全体で読む: ' + err.message);
+        return null;
+      }
+    }
+
+    function base64ToBlob(b64, mime) {
+      const bin = atob(b64);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return new Blob([arr], { type: mime });
+    }
+
     const PARALLEL = 3; // 同時に読み取る枚数
     const PDF_MAX_MB = 20; // これより大きいPDFは送らない
 
@@ -389,9 +518,11 @@
             let r;
             if (isPdf(files[i])) {
               if (files[i].size > PDF_MAX_MB * 1024 * 1024) throw new Error(`PDFが大きすぎ（${PDF_MAX_MB}MBまで）`);
-              r = await api({ action: 'upload', mimeType: 'application/pdf', data: await readBase64(files[i]) });
+              const crops = await makeCrops(files[i], true);
+              r = await api({ action: 'upload', mimeType: 'application/pdf', data: await readBase64(files[i]), crops: crops });
             } else {
-              r = await api({ action: 'upload', mimeType: 'image/jpeg', data: await shrink(files[i]) });
+              const crops = await makeCrops(files[i], false);
+              r = await api({ action: 'upload', mimeType: 'image/jpeg', data: await shrink(files[i]), crops: crops });
             }
             added.push(...r.names);
             dups.push(...(r.dupNames || []));
@@ -486,7 +617,15 @@
       st.textContent = '読み直し中…（20〜60秒くらい）';
       window.scrollTo({ top: 0, behavior: 'smooth' });
       try {
-        const r = await api({ action: 'reread', fileId: fileId });
+        // 元のファイルを取ってきて、名刺を1枚ずつ切り出してから読み直す（だめなら全体で読む）
+        let crops = null;
+        try {
+          const f = await api({ action: 'pdf', fileId: fileId });
+          crops = await makeCrops(base64ToBlob(f.data, f.mimeType), f.mimeType === 'application/pdf');
+        } catch (err) {
+          console.log('切り出しできなかったので全体で読む: ' + err.message);
+        }
+        const r = await api({ action: 'reread', fileId: fileId, crops: crops });
         st.className = 'ok';
         st.innerHTML = `🔄 読み直した: ${r.count}件`
           + (r.names.length ? `（${r.names.map(esc).join('、')}）` : '')
