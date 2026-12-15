@@ -149,6 +149,8 @@
     .empty { grid-column:1/-1; text-align:center; color:var(--sub); }
     .empty strong { color:var(--text); display:block; margin-bottom:5px; }
     .empty p { font-size:13px; }
+    #bulkBox { margin:8px 0 4px; }
+    #bulkBtn { width:100%; min-height:48px; font-size:16px; border-radius:12px; }
     #upStatus:not(:empty) { margin:0 0 16px; padding:14px; background:var(--card); border:1px solid var(--line); border-radius:12px; font-size:13px; overflow-wrap:anywhere; }
     #editBg { background:#101e35a6; backdrop-filter:blur(5px); padding:32px 16px; }
     #editBox { padding:26px; border:1px solid var(--line); border-radius:20px; box-shadow:0 24px 80px #0003; }
@@ -180,6 +182,7 @@
     <div class="search">
       <div class="searchField"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input id="q" aria-label="名刺を検索" type="search" placeholder="会社・名前・業種・電話番号で検索" oninput="render()"><button class="clearSearch" id="clearSearch" aria-label="検索文字をクリア" hidden onclick="document.getElementById('q').value='';render();document.getElementById('q').focus()">×</button></div>
       <div class="chips" id="chips"></div>
+      <div id="bulkBox" hidden><button id="bulkBtn" onclick="bulkReread()"></button></div>
       <div class="resultsBar"><div id="count" role="status"></div><span>新しく登録した順</span></div>
     </div>
     <div id="list"></div>
@@ -260,6 +263,7 @@
         (!gyoshuSel || (gyoshuSel === '__check' ? !!c['要確認'] : (c['業種'] || '未分類') === gyoshuSel)) &&
         words.every(w => c._hay.includes(w)));
 
+      renderBulk();
       document.getElementById('count').textContent =
         `${hit.length}件` + (hit.length > MAX_SHOW ? `（先頭${MAX_SHOW}件を表示）` : '') + ` / 全${cards.length}件`;
 
@@ -617,15 +621,7 @@
       st.textContent = '読み直し中…（20〜60秒くらい）';
       window.scrollTo({ top: 0, behavior: 'smooth' });
       try {
-        // 元のファイルを取ってきて、名刺を1枚ずつ切り出してから読み直す（だめなら全体で読む）
-        let crops = null;
-        try {
-          const f = await api({ action: 'pdf', fileId: fileId });
-          crops = await makeCrops(base64ToBlob(f.data, f.mimeType), f.mimeType === 'application/pdf');
-        } catch (err) {
-          console.log('切り出しできなかったので全体で読む: ' + err.message);
-        }
-        const r = await api({ action: 'reread', fileId: fileId, crops: crops });
+        const r = await rereadCore(fileId);
         st.className = 'ok';
         st.innerHTML = `🔄 読み直した: ${r.count}件`
           + (r.names.length ? `（${r.names.map(esc).join('、')}）` : '')
@@ -635,6 +631,104 @@
         st.textContent = 'エラー: ' + err.message;
       }
       load();
+    }
+
+    // 元のファイルを取ってきて、名刺を1枚ずつ切り出してから読み直す（だめなら全体で読む）
+    async function rereadCore(fileId) {
+      let crops = null;
+      try {
+        const f = await api({ action: 'pdf', fileId: fileId });
+        crops = await makeCrops(base64ToBlob(f.data, f.mimeType), f.mimeType === 'application/pdf');
+      } catch (err) {
+        console.log('切り出しできなかったので全体で読む: ' + err.message);
+      }
+      return api({ action: 'reread', fileId: fileId, crops: crops });
+    }
+
+    // ---------- 要確認をまとめて読み直す ----------
+    // 今日読み直したファイルは覚えておき、途中で止まっても次に押すと続きから
+    const BULK_KEY = 'meishiBulkDone';
+    let bulkRunning = false;
+
+    function today() {
+      const d = new Date();
+      return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+    }
+    function bulkDone() {
+      try {
+        const o = JSON.parse(localStorage.getItem(BULK_KEY) || '{}');
+        return new Set(o.day === today() && Array.isArray(o.ids) ? o.ids : []);
+      } catch (e) { return new Set(); }
+    }
+    function bulkSave(set) {
+      try { localStorage.setItem(BULK_KEY, JSON.stringify({ day: today(), ids: Array.from(set) })); } catch (e) {}
+    }
+    function bulkTargets() {
+      const done = bulkDone();
+      return Array.from(new Set(cards.filter(c => c['要確認'] && c['fileId']).map(c => c['fileId'])))
+        .filter(id => !done.has(id));
+    }
+
+    function renderBulk() {
+      const box = document.getElementById('bulkBox');
+      const btn = document.getElementById('bulkBtn');
+      const n = bulkTargets().length;
+      box.hidden = !(gyoshuSel === '__check' && (n || bulkRunning));
+      if (!bulkRunning) btn.textContent = `⚠要確認の名刺をまとめて読み直す（${n}ファイル）`;
+      btn.disabled = bulkRunning;
+    }
+
+    async function bulkReread() {
+      if (bulkRunning) return;
+      const ids = bulkTargets();
+      if (!ids.length) return;
+      const people = cards.filter(c => ids.includes(c['fileId'])).length;
+      if (!confirm(`要確認の名刺が入っているファイル ${ids.length}個（${people}人分）を順番に読み直すよ。\n`
+        + `同じ写真に入っている他の人も読み直しになって、手で直した内容は消えるけどOK？\n`
+        + `終わるまでこの画面を開いたままにしてね。途中で閉じても、今日のうちならもう一回押すと続きから。`)) return;
+
+      bulkRunning = true;
+      renderBulk();
+      const st = document.getElementById('upStatus');
+      const btn = document.getElementById('bulkBtn');
+      st.className = '';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      let lock = null;
+      try { lock = await navigator.wakeLock.request('screen'); } catch (e) {} // 画面が消えて止まらないように
+
+      const done = bulkDone();
+      const errors = [];
+      let next = 0, fin = 0, count = 0;
+      const show = () => {
+        const t = `まとめて読み直し中… ${fin}/${ids.length}ファイル（${count}件 読み直し済み）`;
+        st.textContent = t + '　画面は開いたままにしてね';
+        btn.textContent = t;
+      };
+      show();
+      async function worker() {
+        while (next < ids.length) {
+          const id = ids[next++];
+          try {
+            const r = await rereadCore(id);
+            count += r.count;
+            done.add(id);
+            bulkSave(done);
+          } catch (err) {
+            const c = cards.find(x => x['fileId'] === id);
+            errors.push(`${(c && (c['ファイル名'] || c['会社名'])) || id}: ${err.message}`);
+          }
+          fin++;
+          show();
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(2, ids.length) }, worker));
+      try { if (lock) await lock.release(); } catch (e) {}
+
+      bulkRunning = false;
+      st.className = errors.length ? 'ng' : 'ok';
+      st.innerHTML = `🔄 まとめて読み直した: ${ids.length - errors.length}/${ids.length}ファイル（${count}件）`
+        + (errors.length ? `<br>⚠ 読み直せなかった（元のデータはそのまま）:<br>${errors.map(esc).join('<br>')}` : '');
+      await load();
     }
 
     // ---------- 名刺ファイル表示 ----------
