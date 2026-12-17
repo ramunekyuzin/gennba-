@@ -222,7 +222,15 @@
         headers: { 'Content-Type': 'text/plain' },
         body: JSON.stringify(body),
       });
-      const res = await r.json();
+      const text = await r.text();
+      let res;
+      try {
+        res = JSON.parse(text);
+      } catch (e) {
+        // GASが途中で止まると、JSONではなくGoogleのエラーページ（HTML）が返ってくる
+        const why = (new DOMParser().parseFromString(text, 'text/html').body.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 150);
+        throw new Error('サーバー側の処理が途中で止まった。少し待って「更新」を押して、出てなければもう一度入れてね' + (why ? '（Googleの表示: ' + why + '）' : ''));
+      }
       if (!res.ok) throw new Error(res.error);
       return res.result;
     }
