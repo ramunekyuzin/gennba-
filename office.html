@@ -888,6 +888,7 @@ async function load(){
     TOOLS = r.tools || []; ME = r.me;
     USERS = r.users || []; GROUPS = r.groups || []; ROLES = r.roles || []; OWNER_ONLY = r.ownerOnly || "";
     INVITE_ROLES = r.inviteRoles || [];
+    if (document.getElementById("formModal").classList.contains("show")) renderVisPicker();   // 読み込み前に開いた編集画面にも権限などを出す
     STOPPED = !!r.stopped;
     document.getElementById("stopScreen").hidden = true;
     writeToolsCache();
@@ -1204,6 +1205,9 @@ function renderVisPicker(){
     : VIS.has(PAID_PLAN) ? (VIS.size > 1 ? "有料プランの人のうち、選んだ権限・グループ・人だけが使える" : "有料プランの人だけが使える")
     : VIS.size ? "選んだ権限・グループ・人だけが使える（所長は全部使えます）"
     : "何も選ばない＝全員が使える";
+  if (ME && ME.canSetVisibility && !ROLES.length) {
+    document.getElementById("visNote").textContent = "権限・グループ・人の一覧を読み込み中です。出てこないときは、画面上に読み込み失敗の表示が出ていないか確認してください";
+  }
 }
 document.getElementById("visPicker").addEventListener("click", e => {
   const b = e.target.closest("[data-vis]"); if (!b) return;
