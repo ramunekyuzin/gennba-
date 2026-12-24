@@ -410,9 +410,8 @@ body{max-width:1400px;font-size:16px;line-height:1.75}
     }
 
     function torokuTag(name) {
-      if (VIEW_GYOSHA) return '';   // 業者の閲覧画面には出さない
-      if (!name) return '<span class="toroku none">登録者：未選択</span>';
-      return `<span class="toroku" style="background:${torokuColor(name)}">${esc(name)}</span>`;
+      if (!name) return VIEW_GYOSHA ? '' : '<span class="toroku none">登録者：未選択</span>';   // 業者の画面では未選択は出さない
+      return `<span class="toroku" style="background:${torokuColor(name)}">${VIEW_GYOSHA ? '登録者：' : ''}${esc(name)}</span>`;
     }
 
     // ---------- 一覧描画 ----------
